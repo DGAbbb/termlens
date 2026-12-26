@@ -124,7 +124,9 @@ async function maybeUpdateGlossary(force) {
     await storageSet({ [GLOSSARY_KEY]: { feed: result.feed, checkedAt: now } });
     return { ok: true, feed: result.feed, updated: true };
   }
-  await storageSet({ [GLOSSARY_KEY]: { feed: stored.feed, checkedAt: now } });
+  // Do not advance checkedAt on a failed fetch: the release CDN or a transient
+  // network error should be retried on the next automatic check instead of
+  // being suppressed for 24 hours.
   return result;
 }
 

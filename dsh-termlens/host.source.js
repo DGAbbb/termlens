@@ -163,8 +163,9 @@ async function maybeUpdateGlossary(force, autoUpdate) {
       await saveGlossaryCache(glossaryCacheFeed, glossaryCheckedAt);
       return { ok: true, updated: true, feed: result.feed, checkedAt: glossaryCheckedAt };
     }
-    glossaryCheckedAt = now;
-    await saveGlossaryCache(glossaryCacheFeed, glossaryCheckedAt);
+    // Do not advance checkedAt on a failed fetch: the release CDN or a transient
+    // network error should be retried on the next automatic check instead of
+    // being suppressed for 24 hours.
     return Object.assign({ feed: glossaryCacheFeed || TermLensFeed, checkedAt: glossaryCheckedAt }, result);
   })();
   try {
