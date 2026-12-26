@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TermLens 设置</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <main class="page">
+    <header class="header">
+      <h1>TermLens 术语高亮</h1>
+      <p class="subtitle">阅读时自动高亮术语；点击高亮词或在网页中选中文本后点“解释选中”，原位获得解释，不跳转页面。</p>
+    </header>
+
+    <section class="card" aria-labelledby="key-title">
+      <h2 id="key-title">DeepSeek API Key（可选）</h2>
+      <p class="hint">词表命中的术语始终本地离线解释，不会联网。只有选中词表之外的文本并点击“解释选中”时，才会把<b>选中文本与上下文</b>发送给 DeepSeek。API Key 只保存在本机浏览器的扩展存储中，不会上传到其他服务器。</p>
+      <div class="field">
+        <label for="apiKey">API Key</label>
+        <div class="key-row">
+          <input id="apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-...">
+          <button id="toggleKey" type="button" class="btn ghost">显示</button>
+        </div>
+      </div>
+      <div class="field">
+        <label for="model">模型</label>
+        <select id="model">
+          <option value="deepseek-chat">deepseek-chat（推荐：快、省，适合简短解释）</option>
+          <option value="deepseek-reasoner">deepseek-reasoner（更强推理，较慢）</option>
+        </select>
+      </div>
+      <div class="actions">
+        <button id="save" type="button" class="btn primary">保存</button>
+        <button id="clearKey" type="button" class="btn ghost">清除 Key</button>
+        <a class="link" href="https://platform.deepseek.com/api_keys" target="_blank" rel="noreferrer">获取 API Key ↗</a>
+      </div>
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+    </section>
+
+    <section class="card" aria-labelledby="cache-title">
+      <h2 id="cache-title">本地缓存</h2>
+      <p class="hint">成功获得的 AI 解释会按“模型 + 选中文本 + 上下文”缓存在本地，重复查询不再请求网络。缓存最多保留 100 条、30 天。</p>
+      <div class="actions">
+        <span id="cacheCount" class="count">已缓存：-</span>
+        <button id="clearCache" type="button" class="btn ghost">清空缓存</button>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="usage-title">
+      <h2 id="usage-title">使用说明</h2>
+      <ul class="list">
+        <li>网页中的词表术语自动高亮，点击高亮词即显示本地解释。</li>
+        <li>选中一段文本会出现“解释选中”按钮：词表内术语/别名优先走本地解释；其他文本在配置 Key 后询问 DeepSeek。</li>
+        <li>点击工具栏的 TermLens 图标，可开关当前站点的全部功能（高亮 + 划词解释）；图标显示 OFF 表示当前站点已关闭。</li>
+        <li>划词解释仅发送你主动选中的文本及其所在段落的上下文；词表高亮与点击解释完全离线。</li>
+      </ul>
+    </section>
+  </main>
+  <script src="llm.js"></script>
+  <script src="options.js"></script>
+</body>
+</html>

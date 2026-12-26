@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>TermLens DSH 客户端离线验收台</title>
+  <style>
+    body { font-family: "Microsoft YaHei", sans-serif; margin: 24px; line-height: 1.7; }
+    [data-chat-flow] { border: 1px solid #ccd; border-radius: 8px; padding: 12px 16px; margin: 12px 0; }
+    [data-text-interaction-source] { padding: 4px 0; }
+    code { background: #eef; padding: 0 4px; border-radius: 4px; }
+    pre { background: #eef; padding: 8px; }
+    #harness-status { margin-top: 16px; color: #555; font-size: 13px; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <h1>TermLens DSH 客户端离线验收台</h1>
+  <p>这个页面模拟 DSH 聊天区的 DOM 结构（<code>[data-chat-flow]</code> 与 <code>[data-text-interaction-source]</code>），只用于离线验收，不是 DSH 应用本身。</p>
+
+  <section data-chat-flow id="flow">
+    <div data-text-interaction-source id="reply-1">
+      <div class="markdown">
+        <p id="p-reply-1">Python、PyTorch、数据处理、模型微调与部署、Git/Linux/Docker，这些是大厂 AI 岗位的通用底座。</p>
+      </div>
+    </div>
+    <div data-text-interaction-source id="reply-2">
+      <p id="p-reply-2">正文里的 <code>Python</code> 不标注，正文里的 Linux 标注。</p>
+      <pre><code>PyTorch</code></pre>
+      <p id="p-reply-2b">这段里的 Docker 标注。</p>
+      <div data-text-interaction-source id="nested-source"><p id="p-nested">嵌套消息里的 Git 标注。</p></div>
+      <input id="text-input" value="Python">
+      <textarea id="text-area">PyTorch</textarea>
+      <p contenteditable="true" id="editable">Docker</p>
+      <p data-termlens-ignore id="ignored">Linux</p>
+    </div>
+    <div data-text-interaction-source id="reply-3" data-termlens-ignore>
+      <p id="p-ignored-root">整条跳过：Python</p>
+    </div>
+    <div data-text-interaction-source id="reply-4">
+      <p id="llm-selection">普通文字：<span id="llm-target">花园里的石头很安静</span>。</p>
+    </div>
+  </section>
+
+  <p id="outside-scope">消息之外：Python PyTorch 数据处理</p>
+
+  <section data-chat-flow id="flow-2">
+    <div data-text-interaction-source id="reply-other-flow"><p id="p-other-flow">第二个 flow：部署</p></div>
+  </section>
+
+  <pre id="harness-status">正在加载插件脚本…</pre>
+
+  <!-- 1) 宿主最小桩：模块加载器、Cordis ctx 与只覆盖插件用到的 React 钩子。 -->
+  <script>
+  (function () {
+    function createElement(type, props) {
+      var elementProps = {};
+      if (props) {
+        for (var key in props) elementProps[key] = props[key];
+      }
+      var children = [];
+      for (var i = 2; i < arguments.length; i += 1) children.push(arguments[i]);
+      elementProps.children = children;
+      return { type: type, props: elementProps };
+    }
+
+    var React = {
+      Fragment: 'Fragment',
+      createElement: createElement,
+      // 插件只使用 useSyncExternalStore 读取模块级快照；这里不订阅，测试中重新渲染以取新快照。
+      useSyncExternalStore: function (subscribe, getSnapshot) {
+        return getSnapshot();
+      },
+      // 设置卡只在打开时渲染；离线验收不依赖真实状态更新，保留初值与空 setter。
+      useState: function (initial) {
+        var value = typeof initial === 'function' ? initial() : initial;
+        return [value, function () {}];
+      }
+    };
+
+    var harness = window.__TERMLENS_HARNESS = {
+      loaded: false,
+      error: null,
+      slots: {},
+      locale: {},
+      effects: [],
+      inject: []
+    };
+
+    window.__ModuleLoader__ = {
+      load: function (module) {
+        try {
+          var plugin = module.factory(function (id) {
+            if (id === 'react') return React;
+            throw new Error('unexpected require: ' + id);
+          });
+          harness.plugin = plugin;
+          var effects = [];
+          var ctx = {
+            effect: function (fn) {
+              var dispose = fn();
+              effects.push(dispose);
+              return dispose;
+            },
+            locale: {
+              register: function (ns, dicts) {
+                harness.locale[ns] = dicts;
+                return function () {};
+              }
+            },
+            slots: {
+              inject: function (ownerKey, fn) { return fn(); },
+              register: function (options, component) {
+                harness.slots[options.name + '/' + options.id] = {
+                  options: options,
+                  component: component
+                };
+                return function () {};
+              }
+            }
+          };
+          plugin.apply(ctx);
+          harness.effects = effects;
+          harness.inject = Array.from(plugin.inject || []);
+          harness.loaded = true;
+          document.getElementById('harness-status').textContent =
+            '插件已加载：' + Object.keys(harness.slots).join(', ');
+        } catch (error) {
+          harness.error = String(error && error.stack || error);
+          document.getElementById('harness-status').textContent = '加载失败：' + harness.error;
+        }
+      }
+    };
+
+    // 渲染一个已注册槽位组件；t 来自插件注册的 locale 字典。
+    harness.render = function (key, localeKey) {
+      var entry = harness.slots[key];
+      if (!entry) throw new Error('no slot ' + key);
+      var ns = entry.options.locale;
+      var dict = (harness.locale[ns] || {})[localeKey || 'zh'] || {};
+      var t = function (name) {
+        return Object.prototype.hasOwnProperty.call(dict, name) ? dict[name] : name;
+      };
+      return entry.component({ t: t });
+    };
+
+    // 深度优先收集元素树里的文本。
+    harness.text = function (node) {
+      var text = '';
+      (function walk(value) {
+        if (value === null || value === undefined || value === false) return;
+        if (typeof value === 'string' || typeof value === 'number') {
+          text += String(value);
+          return;
+        }
+        if (Array.isArray(value)) {
+          for (var i = 0; i < value.length; i += 1) walk(value[i]);
+          return;
+        }
+        if (value && value.props) walk(value.props.children);
+      })(node);
+      return text;
+    };
+
+    // 找出树中所有指定 type 的元素（例如 'button'、'style'）。
+    harness.findAll = function (node, type) {
+      var found = [];
+      (function walk(value) {
+        if (value === null || value === undefined || typeof value !== 'object') return;
+        if (Array.isArray(value)) {
+          for (var i = 0; i < value.length; i += 1) walk(value[i]);
+          return;
+        }
+        if (value.type === type) found.push(value);
+        if (value.props) walk(value.props.children);
+      })(node);
+      return found;
+    };
+
+    harness.findButton = function (node, attr, value) {
+      var buttons = harness.findAll(node, 'button');
+      for (var i = 0; i < buttons.length; i += 1) {
+        if (buttons[i].props[attr] === value) return buttons[i];
+      }
+      return null;
+    };
+
+    // 最小函数组件展开：真实 React 会自动调用函数组件，这里用桩直接调用（SettingsCard 使用 useState 桩）。
+    harness.expand = function (node) {
+      if (node === null || node === undefined || typeof node !== 'object') return node;
+      if (Array.isArray(node)) return node.map(harness.expand);
+      if (typeof node.type === 'function' && node.props && typeof node.props.t === 'function') {
+        return harness.expand(node.type(node.props));
+      }
+      var next = { type: node.type, props: {} };
+      if (node.props) {
+        for (var key in node.props) next.props[key] = node.props[key];
+        if (node.props.children !== undefined) next.props.children = harness.expand(node.props.children);
+      }
+      return next;
+    };
+  })();
+  </script>
+
+  <!-- 2) 被测对象：构建产物，与 DSH 加载的是同一个文件。 -->
+  <script src="/client.js"></script>
+</body>
+</html>

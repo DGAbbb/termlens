@@ -1,0 +1,14 @@
+{
+  "name": "termlens",
+  "version": "0.2.1",
+  "private": true,
+  "license": "MIT",
+  "description": "TermLens：网页术语高亮、原位解释与可选 DeepSeek 划词解释（共享内核 + 浏览器扩展 + DSH 插件）",
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "test": "node tools/build.mjs && node --test \"tests/*.test.mjs\"",
+    "e2e:ext": "node tools/e2e-extension.mjs",
+    "e2e:dsh": "node tools/e2e-dsh-client.mjs",
+    "live:deepseek": "node tools/live-deepseek.mjs"
+  }
+}

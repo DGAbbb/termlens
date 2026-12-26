@@ -1,0 +1,9 @@
+/* TermLens：CSS Custom Highlight 只影响绘制，不修改页面 DOM 结构，因此不打断选择、复制与布局。 */
+::highlight(termlens-match) {
+  background-color: rgba(59, 130, 246, 0.22);
+  color: inherit;
+  text-decoration-line: underline;
+  text-decoration-color: rgba(59, 130, 246, 0.85);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 2px;
+}

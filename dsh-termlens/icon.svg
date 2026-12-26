@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="TermLens">
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="#2563eb"/>
+  <path d="M36 38h56v14H70v42H58V52H36z" fill="#ffffff"/>
+  <rect x="30" y="100" width="68" height="8" rx="4" fill="#fbbf24"/>
+</svg>

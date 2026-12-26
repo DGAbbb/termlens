@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TermLens 验收页</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body {
+      max-width: 760px;
+      margin: 0 auto;
+      padding: 32px 20px 80px;
+      font: 16px/1.85 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+      background: #f8fafc;
+      color: #0f172a;
+    }
+    @media (prefers-color-scheme: dark) {
+      body { background: #0b1120; color: #e2e8f0; }
+      .card { background: #111a2e; border-color: #24304a; }
+      .muted { color: #94a3b8; }
+      pre { background: #0f172a; border-color: #24304a; }
+      a { color: #93c5fd; }
+    }
+    h1 { font-size: 26px; line-height: 1.3; }
+    h2 { margin-top: 30px; font-size: 18px; }
+    .card { margin: 16px 0; padding: 16px 18px; border: 1px solid #e2e8f0; border-radius: 10px; background: #ffffff; }
+    .muted { color: #64748b; font-size: 13px; }
+    pre { overflow: auto; padding: 12px 14px; border: 1px solid #e2e8f0; border-radius: 8px; background: #f1f5f9; }
+    a { color: #1d4ed8; }
+    ol { padding-left: 22px; }
+  </style>
+</head>
+<body>
+  <h1>TermLens 验收页</h1>
+  <p class="muted">安装（加载已解压）extension/ 后刷新本页；默认自动高亮。点击工具栏的 TermLens 图标可开关当前站点的术语高亮。高亮只改变绘制，不会改动本页 DOM 结构。选中文字并点击“解释选中”：词表命中走本地解释；未命中且已在选项页配置 DeepSeek API Key 时才会联网请求解释并缓存结果。</p>
+
+  <div class="card">
+    <h2>示例原句</h2>
+    <p id="sentence">Python、PyTorch、数据处理、模型微调与部署、Git/Linux/Docker，这些是大厂 AI 岗位的通用底座。</p>
+  </div>
+
+  <div class="card">
+    <h2>交互检查</h2>
+    <p>点击句子中被高亮的 <a href="#jump" id="linkWithTerm">Python 链接</a>，应当原位弹出解释卡片，地址栏不会变化、也不会跳到 #jump；按 Esc、滚动页面或在卡片外点击可关闭。选中一段文字再松开鼠标时不应弹出卡片，复制功能保持正常。</p>
+    <p>输入框不参与高亮：<input value="Python 与 PyTorch"> <textarea rows="2" cols="36">数据处理与模型微调</textarea></p>
+    <pre><code># 代码块不参与高亮（P0 规则）
+import torch
+model = train(dataset)  # Python / PyTorch / 数据处理 / 部署</code></pre>
+  </div>
+
+  <div class="card">
+    <h2>划词解释（P1-A）</h2>
+    <p id="llm-selection">普通文字：<span id="llm-target">花园里的石头很安静</span>，这段文本不在本地词表中。</p>
+    <p>选中词表词（如 PyTorch）后点“解释选中”，应直接得到本地词表解释，不发起网络请求。选中上面的“花园里的石头很安静”后点“解释选中”：未配置 API Key 时提示前往设置且不发请求；在选项页填入 Key 后应返回“DeepSeek · AI 解释”，再次解释同一文本显示“DeepSeek · 本地缓存”。</p>
+  </div>
+
+  <div class="card">
+    <h2>匹配规则检查</h2>
+    <p>最长匹配与拆分：大语言模型、模型微调、部署、模型微调与部署、数据处理流程、向量数据库。</p>
+    <p>ASCII 词边界：Pythonic、GitHub、apis、API、Git、GitLab、PyTorch、torch、Node.js、npm。</p>
+    <p>大小写不敏感：python、PYTORCH、git、docker、llm、LLM、Machine Learning。</p>
+    <p>别名：机器学习、ML、AI Agent、智能体、k8s、Kubernetes、微调模型、模型量化、检索增强生成。</p>
+  </div>
+
+  <div class="card">
+    <h2>动态内容检查</h2>
+    <p id="dynamic-anchor">3 秒后这里会插入新文本：当前在讨论 <strong>Transformer</strong> 与 <em>LoRA</em>。</p>
+    <button type="button" id="addBtn">立即插入新段落</button>
+    <p class="muted">插入后无需刷新，新出现的术语应自动高亮；按钮本身不参与高亮。</p>
+  </div>
+
+  <div class="card">
+    <h2>验收清单</h2>
+    <ol>
+      <li>Python、PyTorch、数据处理、模型微调、部署、Git、Linux、Docker、AI 均被高亮；“模型微调与部署”显示为两个相邻高亮。</li>
+      <li>点击任一高亮词出现标题、释义、分类和“本地词表 · 离线解释”；页面 URL 不变。</li>
+      <li>点击未高亮的普通文字关闭卡片，且不劫持正常交互。</li>
+      <li>工具栏图标点击后可切换开关：关闭后高亮与卡片消失；再点恢复。</li>
+      <li>未配置 API Key、或仅触发词表本地解释时，DevTools Network 面板中没有任何由扩展发出的请求；只有配置 Key 后主动点击“解释选中”且文本不在词表中时才会发一次 DeepSeek 请求。</li>
+    </ol>
+  </div>
+
+  <script>
+    var anchor = document.getElementById('dynamic-anchor');
+    function appendParagraph() {
+      var p = document.createElement('p');
+      p.textContent = '动态插入：Docker 容器与 Kubernetes 集群中的 RAG 服务部署。';
+      anchor.appendChild(p);
+    }
+    document.getElementById('addBtn').addEventListener('click', appendParagraph);
+    setTimeout(appendParagraph, 3000);
+  </script>
+</body>
+</html>

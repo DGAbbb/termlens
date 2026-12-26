@@ -1,0 +1,3 @@
+- insert:
+    - id: dsh-termlens
+      name: '@local/dsh-termlens'
