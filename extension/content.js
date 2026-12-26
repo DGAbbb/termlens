@@ -11,6 +11,7 @@
   var SELECTION_DELAY = 80;
   var SKIP_SELECTOR = 'script,style,noscript,textarea,input,select,option,button,svg,math,pre,code,kbd,samp,[contenteditable],[data-termlens-ignore]';
   var SELECTION_SKIP_SELECTOR = 'textarea,input,select,option,[contenteditable]';
+  var GLOSSARY_KEY = 'termlens.glossary';
 
   var engine = globalThis.TermLens;
   var LLM = globalThis.TermLensLLM;
@@ -37,6 +38,9 @@
   var srcEl = null;
   var closeBtn = null;
   var settingsBtn = null;
+  var detailBtn = null;
+  var refreshBtn = null;
+  var cardInfo = null;
   var selBtn = null;
   var cardOpen = false;
   var selectionBtnShown = false;
@@ -62,10 +66,10 @@
     '.cat { padding: 1px 7px; border-radius: 999px; background: rgba(59, 130, 246, 0.12); color: #1d4ed8; font-weight: 600; }',
     '.cat[hidden] { display: none; }',
     '.src { margin-left: auto; }',
-    '.settings { flex: none; height: 22px; padding: 0 8px; border-radius: 6px; border: 1px solid rgba(15, 23, 42, 0.16);',
+    '.settings, .action { flex: none; height: 22px; padding: 0 8px; border-radius: 6px; border: 1px solid rgba(15, 23, 42, 0.16);',
     '  background: transparent; color: #1d4ed8; font: 11px/1 system-ui, sans-serif; font-weight: 600; cursor: pointer; }',
-    '.settings:hover { background: rgba(59, 130, 246, 0.08); }',
-    '.settings[hidden] { display: none !important; }',
+    '.settings:hover, .action:hover { background: rgba(59, 130, 246, 0.08); }',
+    '.settings[hidden], .action[hidden] { display: none !important; }',
     '.selbtn { position: fixed; box-sizing: border-box; display: inline-flex; align-items: center; height: 28px;',
     '  padding: 0 10px; border-radius: 7px; border: 1px solid rgba(15, 23, 42, 0.18); background: #ffffff; color: #1f2937;',
     '  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.2); font: 12px/1 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;',
@@ -77,8 +81,8 @@
     '  .close { color: #94a3b8; } .close:hover { background: rgba(148, 163, 184, 0.16); color: #f8fafc; }',
     '  .body { color: #cbd5e1; } .meta { color: #94a3b8; border-top-color: rgba(148, 163, 184, 0.18); }',
     '  .cat { background: rgba(96, 165, 250, 0.18); color: #bfdbfe; }',
-    '  .settings { color: #93c5fd; border-color: rgba(148, 163, 184, 0.3); }',
-    '  .settings:hover { background: rgba(96, 165, 250, 0.12); }',
+    '  .settings, .action { color: #93c5fd; border-color: rgba(148, 163, 184, 0.3); }',
+    '  .settings:hover, .action:hover { background: rgba(96, 165, 250, 0.12); }',
     '  .selbtn { background: #1f2430; color: #e5e7eb; border-color: rgba(148, 163, 184, 0.32); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45); }',
     '  .selbtn:hover { background: #2a3140; }',
     '}'
@@ -153,6 +157,33 @@
     }
   }
 
+  function applyGlossaryFeed(feed) {
+    if (!globalThis.TermLensEngine || typeof globalThis.TermLensEngine.validateGlossaryFeed !== 'function') return false;
+    var checked = globalThis.TermLensEngine.validateGlossaryFeed(feed);
+    if (!checked || !checked.ok || !checked.feed) return false;
+    engine = globalThis.TermLensEngine.createTermLens(checked.feed.entries);
+    if (started) rescan();
+    return true;
+  }
+
+  function applyGlossaryInfo(info) {
+    if (!info || info.ok !== true || !info.feed) return false;
+    return applyGlossaryFeed(info.feed);
+  }
+
+  function refreshGlossary() {
+    sendRuntimeMessage({ type: 'TERMLENS_GET_GLOSSARY' }, function (info) {
+      applyGlossaryInfo(info);
+    });
+  }
+
+  function maybeUpdateGlossary() {
+    sendRuntimeMessage({ type: 'TERMLENS_MAYBE_UPDATE_GLOSSARY' }, function (result) {
+      if (result && result.ok && result.feed && applyGlossaryFeed(result.feed)) return;
+      refreshGlossary();
+    });
+  }
+
   function ensurePopover() {
     if (host) return;
     host = document.createElement('div');
@@ -167,6 +198,8 @@
       + '<div class="head"><span class="title"></span><button class="close" type="button" aria-label="关闭">×</button></div>'
       + '<p class="body"></p>'
       + '<div class="meta"><span class="cat"></span><span class="src"></span>'
+      + '<button class="action detail" type="button" hidden>AI 详情</button>'
+      + '<button class="action refresh" type="button" hidden>重新获取</button>'
       + '<button class="settings" type="button" hidden>设置</button></div>'
       + '</div>';
     card = shadow.querySelector('.card');
@@ -176,6 +209,8 @@
     srcEl = shadow.querySelector('.src');
     closeBtn = shadow.querySelector('.close');
     settingsBtn = shadow.querySelector('.settings');
+    detailBtn = shadow.querySelector('.detail');
+    refreshBtn = shadow.querySelector('.refresh');
     selBtn = shadow.querySelector('.selbtn');
     if (closeBtn) {
       closeBtn.addEventListener('click', function (event) {
@@ -190,6 +225,8 @@
         sendRuntimeMessage({ type: 'TERMLENS_OPEN_OPTIONS' }, function () {});
       });
     }
+    if (detailBtn) detailBtn.addEventListener('click', onDetailButtonClick);
+    if (refreshBtn) refreshBtn.addEventListener('click', onRefreshButtonClick);
     if (selBtn) {
       ['mousedown', 'pointerdown'].forEach(function (type) {
         selBtn.addEventListener(type, function (event) {
@@ -218,6 +255,7 @@
       return;
     }
     cardOpen = false;
+    cardInfo = null;
     if (card) card.hidden = true;
   }
 
@@ -243,16 +281,19 @@
     card.style.visibility = 'visible';
   }
 
-  function showCard(data) {
+  function showCard(data, info) {
     ensurePopover();
     if (!card) return 0;
     cardToken += 1;
+    cardInfo = info || null;
     titleEl.textContent = data.title || '';
     bodyEl.textContent = data.body || '';
     categoryEl.textContent = data.category || '';
     categoryEl.hidden = !data.category;
     srcEl.textContent = data.source || '';
     srcEl.hidden = !data.source;
+    if (detailBtn) detailBtn.hidden = !data.showDetail;
+    if (refreshBtn) refreshBtn.hidden = !data.showRefresh;
     settingsBtn.hidden = !data.showSettings;
     card.setAttribute('aria-busy', data.busy ? 'true' : 'false');
     card.hidden = false;
@@ -268,6 +309,8 @@
       srcEl.textContent = data.source || '';
       srcEl.hidden = !data.source;
     }
+    if (data.showDetail !== undefined && detailBtn) detailBtn.hidden = !data.showDetail;
+    if (data.showRefresh !== undefined && refreshBtn) refreshBtn.hidden = !data.showRefresh;
     if (data.showSettings !== undefined) settingsBtn.hidden = !data.showSettings;
     card.setAttribute('aria-busy', data.busy ? 'true' : 'false');
   }
@@ -369,42 +412,86 @@
     scheduleSelectionCheck();
   }
 
+  function composeLocalBody(result) {
+    if (!result) return '';
+    if (result.source === 'none') return result.oneLiner || '';
+    var parts = [];
+    if (result.oneLiner) parts.push(result.oneLiner);
+    if (result.detail) parts.push(result.detail);
+    if (result.example) parts.push('例：' + result.example);
+    if (result.volatile) parts.push('提示：该领域变化较快，具体信息请以最新官方文档为准。');
+    return parts.join('\n\n');
+  }
+
   function localCardFor(result, rect) {
     return {
       title: result.title,
-      body: result.oneLiner,
+      body: composeLocalBody(result),
       category: result.category || '',
       source: '本地词表 · 离线解释',
-      rect: rect
+      rect: rect,
+      showDetail: result.source !== 'none'
     };
   }
 
   function showPopover(match) {
     var result = engine.explain(match.entryId, match.term);
-    showCard(localCardFor(result, match.range.getBoundingClientRect()));
+    var rect = match.range.getBoundingClientRect();
+    var info = {
+      text: match.term,
+      context: buildContext(match.range, match.term),
+      rect: rect
+    };
+    showCard(localCardFor(result, rect), info);
   }
 
-  function explainSelection(info) {
+  function requestAiDetail(info, force) {
+    if (!info || !info.text) return;
+    explainSelection({ text: info.text, context: info.context, rect: info.rect }, { skipLocal: true, force: force === true });
+  }
+
+  function onDetailButtonClick(event) {
+    if (event) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+    requestAiDetail(cardInfo, false);
+  }
+
+  function onRefreshButtonClick(event) {
+    if (event) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+    requestAiDetail(cardInfo, true);
+  }
+
+  function explainSelection(info, options) {
     if (!info) return;
+    options = options || {};
     var text = LLM.normalizeText(info.text);
     if (!text) return;
-    var candidates = LLM.lookupCandidates(info.text);
-    var entry = null;
-    for (var i = 0; i < candidates.length; i += 1) {
-      entry = engine.lookup(candidates[i]);
-      if (entry) break;
-    }
-    if (entry) {
-      var result = engine.explain(entry.id, entry.term);
-      showCard(localCardFor(result, info.rect));
-      return;
+    if (!options.skipLocal) {
+      var candidates = LLM.lookupCandidates(info.text);
+      var entry = null;
+      for (var i = 0; i < candidates.length; i += 1) {
+        entry = engine.lookup(candidates[i]);
+        if (entry) break;
+      }
+      if (entry) {
+        var result = engine.explain(entry.id, entry.term);
+        showCard(localCardFor(result, info.rect), { text: entry.term, context: info.context, rect: info.rect });
+        return;
+      }
     }
     if (text.length > LLM.MAX_TEXT) {
       showCard({
         title: '选中的文本过长',
         body: '最多解释 ' + LLM.MAX_TEXT + ' 个字符，请缩短后重试。',
         source: '',
-        rect: info.rect
+        rect: info.rect,
+        showDetail: false,
+        showRefresh: false
       });
       return;
     }
@@ -413,15 +500,19 @@
       body: '正在请求 DeepSeek…',
       source: 'DeepSeek · 解释中',
       rect: info.rect,
+      showDetail: false,
+      showRefresh: false,
       busy: true
-    });
-    sendRuntimeMessage({ type: 'TERMLENS_EXPLAIN_SELECTION', text: text, context: info.context }, function (response) {
+    }, { text: text, context: info.context, rect: info.rect });
+    sendRuntimeMessage({ type: 'TERMLENS_EXPLAIN_SELECTION', text: text, context: info.context, force: options.force === true }, function (response) {
       if (token !== cardToken || !cardOpen) return;
       if (!response || response.ok !== true) {
         var code = response && response.code ? response.code : 'HTTP_ERROR';
         updateCard(token, {
           body: errorText(code),
           source: 'DeepSeek · 请求失败',
+          showDetail: false,
+          showRefresh: !needsSettings(code),
           showSettings: needsSettings(code),
           busy: false
         });
@@ -430,6 +521,8 @@
       updateCard(token, {
         body: response.explanation || '',
         source: response.cached ? 'DeepSeek · 本地缓存' : 'DeepSeek · AI 解释',
+        showDetail: false,
+        showRefresh: true,
         showSettings: false,
         busy: false
       });
@@ -644,7 +737,11 @@
   });
 
   chrome.storage.onChanged.addListener(function (changes, area) {
-    if (area !== 'local' || !changes[STORAGE_KEY]) return;
+    if (area !== 'local') return;
+    if (changes[GLOSSARY_KEY] && changes[GLOSSARY_KEY].newValue && changes[GLOSSARY_KEY].newValue.feed) {
+      applyGlossaryFeed(changes[GLOSSARY_KEY].newValue.feed);
+    }
+    if (!changes[STORAGE_KEY]) return;
     if (!initialized) return;
     var sites = changes[STORAGE_KEY].newValue || {};
     var next = sites[siteKey] !== false;
@@ -661,5 +758,7 @@
     initialized = true;
     if (enabled) start();
     notifyState();
+    refreshGlossary();
+    maybeUpdateGlossary();
   });
 })();

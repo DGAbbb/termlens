@@ -7,8 +7,16 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
-  var VERSION = '0.2.1';
+  var VERSION = '0.3.0';
   var ASCII_WORD = /[A-Za-z0-9_]/;
+  // 词表 feed 的发布位置：构建时放在 GitHub 仓库里，扩展/DSH 运行时按此地址检查更新。
+  var GLOSSARY_FEED_URL = 'https://raw.githubusercontent.com/DGAbbb/termlens/main/core/glossary.json';
+  var GLOSSARY_SCHEMA_VERSION = 1;
+  var MIN_FEED_ENTRIES = 100;
+
+  function optionalText(value) {
+    return typeof value === 'string' ? value.trim() : '';
+  }
 
   function escapeRegExp(value) {
     return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -26,7 +34,7 @@
   }
 
   /**
-   * @param {Array<{id: string, term: string, aliases?: string[], definition: string, category?: string}>} glossary
+   * @param {Array<{id: string, term: string, aliases?: string[], definition: string, detail?: string, example?: string, volatile?: boolean, category?: string}>} glossary
    */
   function createTermLens(glossary) {
     if (!Array.isArray(glossary) || glossary.length === 0) {
@@ -49,6 +57,9 @@
         term: entry.term,
         aliases: Array.isArray(entry.aliases) ? entry.aliases.slice() : [],
         definition: entry.definition,
+        detail: optionalText(entry.detail),
+        example: optionalText(entry.example),
+        volatile: entry.volatile === true,
         category: typeof entry.category === 'string' ? entry.category : ''
       };
       byId.set(copy.id, copy);
@@ -110,6 +121,9 @@
         return {
           title: typeof term === 'string' ? term : '',
           oneLiner: '本地词表暂未收录该术语。',
+          detail: '',
+          example: '',
+          volatile: false,
           source: 'none',
           category: ''
         };
@@ -117,6 +131,9 @@
       return {
         title: entry.term,
         oneLiner: entry.definition,
+        detail: entry.detail,
+        example: entry.example,
+        volatile: entry.volatile,
         source: 'glossary',
         category: entry.category
       };
@@ -136,6 +153,9 @@
         term: entry.term,
         aliases: entry.aliases.slice(),
         definition: entry.definition,
+        detail: entry.detail,
+        example: entry.example,
+        volatile: entry.volatile,
         category: entry.category
       };
     }
@@ -161,8 +181,48 @@
     };
   }
 
+  /**
+   * 校验一份词表 feed（远端下载或本地缓存均调用）：只接受带 schemaVersion/version/updatedAt/entries 的对象。
+   * 校验通过时返回规范化副本，避免调用方拿着被篡改/不完整的对象继续使用。
+   */
+  function validateGlossaryFeed(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      return { ok: false, code: 'BAD_GLOSSARY' };
+    }
+    if (value.schemaVersion !== GLOSSARY_SCHEMA_VERSION) {
+      return { ok: false, code: 'BAD_GLOSSARY' };
+    }
+    if (typeof value.version !== 'string' || !value.version.trim()) {
+      return { ok: false, code: 'BAD_GLOSSARY' };
+    }
+    if (typeof value.updatedAt !== 'string' || !value.updatedAt.trim() || isNaN(Date.parse(value.updatedAt))) {
+      return { ok: false, code: 'BAD_GLOSSARY' };
+    }
+    if (!Array.isArray(value.entries) || value.entries.length < MIN_FEED_ENTRIES) {
+      return { ok: false, code: 'BAD_GLOSSARY' };
+    }
+    try {
+      createTermLens(value.entries);
+    } catch (error) {
+      return { ok: false, code: 'BAD_GLOSSARY' };
+    }
+    return {
+      ok: true,
+      feed: {
+        schemaVersion: value.schemaVersion,
+        version: value.version.trim(),
+        updatedAt: value.updatedAt.trim(),
+        entries: value.entries
+      }
+    };
+  }
+
   return {
     version: VERSION,
+    GLOSSARY_FEED_URL: GLOSSARY_FEED_URL,
+    GLOSSARY_SCHEMA_VERSION: GLOSSARY_SCHEMA_VERSION,
+    MIN_FEED_ENTRIES: MIN_FEED_ENTRIES,
+    validateGlossaryFeed: validateGlossaryFeed,
     createTermLens: createTermLens
   };
 });

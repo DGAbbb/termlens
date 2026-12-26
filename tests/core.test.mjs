@@ -6,14 +6,22 @@ import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
 const engine = require('../core/engine.js');
-const glossary = JSON.parse(readFileSync(fileURLToPath(new URL('../core/glossary.json', import.meta.url)), 'utf8'));
+const feed = JSON.parse(readFileSync(fileURLToPath(new URL('../core/glossary.json', import.meta.url)), 'utf8'));
+const glossary = Array.isArray(feed) ? feed : feed.entries;
 const lens = engine.createTermLens(glossary);
 
 const SENTENCE = 'Python、PyTorch、数据处理、模型微调与部署、Git/Linux/Docker，这些是大厂 AI 岗位的通用底座。';
 const FAQ_TERMS = ['Python', 'PyTorch', '数据处理', '模型微调', '部署', 'Git', 'Linux', 'Docker'];
 
 test('glossary shape: unique entries, required terms, usable one-liners', () => {
-  assert.ok(glossary.length >= 150, `expected >=150 entries, got ${glossary.length}`);
+  assert.equal(feed.schemaVersion, 1);
+  assert.ok(typeof feed.version === 'string' && feed.version.length > 0, 'feed version must be present');
+  assert.ok(!Number.isNaN(Date.parse(feed.updatedAt)), 'feed updatedAt must be a date');
+  assert.ok(glossary.length >= 350, `expected >=350 entries, got ${glossary.length}`);
+  assert.ok(new Set(glossary.map((entry) => entry.category)).size >= 10, 'glossary must span at least 10 domains');
+  assert.ok(glossary.filter((entry) => entry.detail).length >= 150, 'many entries must carry deeper detail');
+  assert.ok(glossary.filter((entry) => entry.example).length >= 60, 'many entries must carry examples');
+  assert.ok(glossary.filter((entry) => entry.volatile).length >= 40, 'fast-moving entries must be marked volatile');
   const stats = lens.stats();
   assert.equal(stats.entries, glossary.length);
   assert.ok(stats.surfaces >= stats.entries);
@@ -102,11 +110,26 @@ test('explain returns local glossary entries and never fabricates unknown terms'
   assert.equal(explained.source, 'glossary');
   assert.ok(explained.oneLiner.length >= 6);
   assert.ok(explained.category);
+  assert.ok(typeof explained.detail === 'string' && explained.detail.length > 10, 'explain must expose richer detail');
+  const moe = lens.lookup('MoE');
+  assert.ok(moe, 'new AI alias MoE must resolve');
+  const moeExplained = lens.explain(moe.id, 'MoE');
+  assert.ok(moeExplained.detail.length > 10);
+  assert.equal(moeExplained.volatile, true);
 
   const unknown = lens.explain('does-not-exist', 'TermLensUnseen');
   assert.equal(unknown.source, 'none');
   assert.equal(unknown.title, 'TermLensUnseen');
   assert.match(unknown.oneLiner, /未收录/);
+});
+
+test('glossary feed validation accepts the bundled feed and rejects malformed feeds', () => {
+  const checked = engine.validateGlossaryFeed(feed);
+  assert.equal(checked.ok, true);
+  assert.ok(checked.feed && Array.isArray(checked.feed.entries));
+  assert.equal(engine.validateGlossaryFeed({ ...feed, schemaVersion: 2 }).ok, false);
+  assert.equal(engine.validateGlossaryFeed({ ...feed, entries: [] }).ok, false);
+  assert.equal(engine.validateGlossaryFeed({ schemaVersion: 1, version: 'x', updatedAt: 'not-a-date', entries: glossary }).ok, false);
 });
 
 test('the engine is offline: no network APIs are referenced', () => {

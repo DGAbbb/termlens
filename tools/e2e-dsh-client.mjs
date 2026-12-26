@@ -19,6 +19,21 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const clientPath = path.join(root, 'dsh-termlens', 'client.js');
 const harnessPath = path.join(root, 'test-page', 'dsh-harness.html');
 const edgePath = process.env.EDGE_PATH || 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
+const bundledFeed = JSON.parse(readFileSync(path.join(root, 'core', 'glossary.json'), 'utf8'));
+const updatedFeed = {
+  ...bundledFeed,
+  version: '2099.01.01',
+  updatedAt: new Date().toISOString(),
+  entries: bundledFeed.entries.concat([{
+    id: 'test-feed-entry',
+    term: '量子退火',
+    aliases: [],
+    category: '交叉学科',
+    definition: '离线验收用的新词条。',
+    detail: '用于验证宿主词表更新后，高亮与本地解释能立即生效。',
+    volatile: true
+  }])
+};
 
 if (typeof WebSocket !== 'function') {
   console.error('FAIL: this Node version has no global WebSocket; Node 22+ is required for the CDP client.');
@@ -34,6 +49,8 @@ if (!existsSync(clientPath) || !existsSync(harnessPath)) {
 }
 
 const hostCalls = [];
+const glossaryCalls = [];
+let glossaryUpdateServed = false;
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1');
   if (req.method === 'POST' && url.pathname === '/termlens/explain') {
@@ -46,6 +63,21 @@ const server = http.createServer((req, res) => {
       const text = typeof body.text === 'string' ? body.text : '';
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end(JSON.stringify({ ok: true, explanation: '模拟 AI 解释：' + text }));
+    });
+    return;
+  }
+  if (req.method === 'POST' && url.pathname === '/termlens/glossary') {
+    const chunks = [];
+    req.on('data', (chunk) => chunks.push(chunk));
+    req.on('end', () => {
+      let body = {};
+      try { body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch { body = {}; }
+      glossaryCalls.push(body);
+      const isCheck = body.action === 'check';
+      const updated = isCheck && !glossaryUpdateServed;
+      if (updated) glossaryUpdateServed = true;
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ ok: true, updated, feed: updatedFeed, checkedAt: Date.now() }));
     });
     return;
   }
@@ -227,6 +259,11 @@ try {
     `unexpected source-root grouping: ${JSON.stringify(byRoot)}`);
   check(!('flow-2' in byRoot) && !('outside-scope' in byRoot), 'second flow and text outside chat are not highlighted');
 
+  // v0.3：插件加载后自动向宿主检查词表；首次 check 返回带新词条的版本。
+  const initialGlossaryCall = await waitFor(() => glossaryCalls[0] || null, { label: 'initial glossary auto-update request', timeout: 6000 });
+  check(initialGlossaryCall.action === 'check' && initialGlossaryCall.autoUpdate === true,
+    'initial auto-update request uses action=check with autoUpdate=true', `glossary call: ${JSON.stringify(initialGlossaryCall)}`);
+
   // 3. 开关：默认开 → 关 → 开。
   const toggleInitial = await evaluate(pageConnection, `(() => {
     const h = window.__TERMLENS_HARNESS;
@@ -288,7 +325,14 @@ try {
   const card = await waitFor(async () => evaluate(pageConnection, readCard('zh')), { label: 'explanation card after clicking Python' });
   check(card.title === 'Python', `card aria-label is "${card.title}"`, `card aria-label is "${card.title}", expected "Python"`);
   check(card.text.includes('简洁易学的通用编程语言'), 'card body shows local glossary definition');
+  check(card.text.includes('Python 是 AI 与数据领域最常用的语言之一'), 'card body shows deeper glossary detail');
   check(card.text.includes('本地词表 · 离线解释'), 'card shows offline source footer');
+  const detailButton = await evaluate(pageConnection, `(() => {
+    const h = window.__TERMLENS_HARNESS;
+    const tree = h.render('shell.overlay/termlens-card', 'zh');
+    return !!h.findButton(tree, 'data-termlens-card-detail', '');
+  })()`);
+  check(detailButton === true, 'local glossary card offers an AI detail button');
   check(card.style && card.style.position === 'fixed' && card.style.pointerEvents === 'auto', 'card is a fixed overlay that accepts pointer events');
   check(card.style && card.style.background === 'var(--dsw-alias-bg-layer-1, #ffffff)', 'card inline background falls back to opaque white', `card inline background: ${card.style && card.style.background}`);
   check(card.styleText.includes('[data-termlens-card]') && card.styleText.includes('background-color: #ffffff !important')
@@ -375,7 +419,7 @@ try {
     source.setAttribute('data-text-interaction-source', '');
     source.id = 'reply-dyn';
     const p = document.createElement('p');
-    p.textContent = '动态消息里的 数据处理。';
+    p.textContent = '动态消息里的 数据处理 和 量子退火。';
     source.appendChild(p);
     document.querySelector('#flow').appendChild(source);
     return true;
@@ -385,16 +429,18 @@ try {
       const registry = CSS.highlights.get('termlens-dsh');
       if (!registry) return null;
       const ranges = [...registry];
-      const hit = ranges.find((range) => {
+      const replies = ranges.filter((range) => {
         const root = range.startContainer.parentElement.closest('[data-text-interaction-source]');
-        return root && root.id === 'reply-dyn' && range.toString() === '数据处理';
+        return root && root.id === 'reply-dyn';
       });
-      if (!hit) return null;
-      return { count: ranges.length };
+      const terms = replies.map((range) => range.toString());
+      if (!terms.includes('数据处理') || !terms.includes('量子退火')) return null;
+      return { count: ranges.length, terms };
     })()`);
     return value;
-  }, { label: 'dynamic message highlighted by MutationObserver', timeout: 5000 });
-  check(dynamic.count === beforeDynamic + 1, `dynamic message added 1 highlight (${beforeDynamic} → ${dynamic.count})`);
+  }, { label: 'dynamic message highlighted by MutationObserver (including host-updated feed term)', timeout: 5000 });
+  check(dynamic.count === beforeDynamic + 2, `dynamic message added 2 highlights (${beforeDynamic} → ${dynamic.count}: ${dynamic.terms.join(', ')})`);
+  check(dynamic.terms.includes('量子退火'), 'host-updated glossary term is highlighted without reload');
 
   // 8. P1-A 选中文本解释：本地优先 → DeepSeek 宿主路由 → 缓存 → 设置 → 无 Key。
   await evaluate(pageConnection, `localStorage.setItem('termlens.dsh.settings', JSON.stringify({ apiKey: 'sk-harness', model: 'deepseek-chat' })); true`);
@@ -500,16 +546,43 @@ try {
     if (!tree) return null;
     const input = h.findAll(tree, 'input').find((node) => node.props['data-termlens-key-input'] !== undefined);
     const select = h.findAll(tree, 'select').find((node) => node.props['data-termlens-model'] !== undefined);
+    const auto = h.findAll(tree, 'input').find((node) => node.props['data-termlens-auto-update'] !== undefined);
     return {
       text: h.text(tree),
       key: input ? input.props.value : null,
       model: select ? select.props.value : null,
+      autoUpdate: auto ? auto.props.checked : null,
       cacheLabel: !!h.findButton(tree, 'data-termlens-clear-cache', ''),
-      save: !!h.findButton(tree, 'data-termlens-save', '')
+      save: !!h.findButton(tree, 'data-termlens-save', ''),
+      checkGlossary: !!h.findButton(tree, 'data-termlens-check-glossary', '')
     };
   })()`);
   check(settingsInfo && settingsInfo.key === 'sk-harness' && settingsInfo.model === 'deepseek-chat', 'settings card shows stored key and model', `settings: ${JSON.stringify(settingsInfo)}`);
   check(settingsInfo && settingsInfo.text.includes('本地缓存') && settingsInfo.cacheLabel && settingsInfo.save, 'settings card shows cache count and action buttons');
+  check(settingsInfo && settingsInfo.autoUpdate === true, 'settings card defaults to daily automatic glossary checks');
+  check(settingsInfo && settingsInfo.checkGlossary === true, 'settings card offers a manual glossary check button');
+  check(settingsInfo && settingsInfo.text.includes('2099.01.01'), 'settings card shows the auto-updated glossary version', `settings text: ${settingsInfo && settingsInfo.text}`);
+
+  const callsBeforeManualCheck = glossaryCalls.length;
+  await evaluate(pageConnection, `(() => {
+    const h = window.__TERMLENS_HARNESS;
+    const tree = h.expand(h.render('shell.overlay/termlens-card', 'zh'));
+    const button = h.findButton(tree, 'data-termlens-check-glossary', '');
+    if (!button) throw new Error('glossary check button missing');
+    button.props.onClick();
+    return true;
+  })()`);
+  const manualGlossaryCall = await waitFor(() => glossaryCalls.length > callsBeforeManualCheck ? glossaryCalls[glossaryCalls.length - 1] : null,
+    { label: 'manual glossary check request', timeout: 4000 });
+  check(manualGlossaryCall.action === 'check' && manualGlossaryCall.force === true && manualGlossaryCall.autoUpdate === true,
+    'manual glossary check requests action=check with force=true', `manual check call: ${JSON.stringify(manualGlossaryCall)}`);
+  const latestStatus = await waitFor(async () => evaluate(pageConnection, `(() => {
+    const h = window.__TERMLENS_HARNESS;
+    const tree = h.expand(h.render('shell.overlay/termlens-card', 'zh'));
+    const text = h.text(tree);
+    return text.includes('词表已是最新') ? text : null;
+  })()`), { label: 'manual glossary check shows latest status', timeout: 4000 });
+  check(!!latestStatus, 'manual glossary check reports the latest status');
 
   const clearedCache = await evaluate(pageConnection, `(() => {
     const h = window.__TERMLENS_HARNESS;
@@ -588,7 +661,65 @@ try {
   })()`), { label: 'explain button disabled after clearing selection' });
   check(true, 'explain button disables when the selection is cleared');
 
-  // 9. dispose 清理全部高亮。
+  // 9. 高亮词的本地卡片 → AI 详情 → 重新获取（绕过缓存）。
+  await evaluate(pageConnection, `(() => {
+    localStorage.setItem('termlens.dsh.settings', JSON.stringify({ apiKey: 'sk-harness', model: 'deepseek-chat', autoUpdateGlossary: true }));
+    const registry = CSS.highlights.get('termlens-dsh');
+    const range = [...registry].find((item) => item.toString() === 'Python'
+      && item.startContainer.parentElement.closest('[data-text-interaction-source]').id === 'reply-1');
+    if (!range) return { error: 'Python range not found before AI detail test' };
+    const rect = range.getBoundingClientRect();
+    const x = rect.left + rect.width / 2;
+    const y = rect.top + rect.height / 2;
+    const target = document.elementFromPoint(x, y) || document.body;
+    target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, detail: 1, clientX: x, clientY: y }));
+    return { ok: true };
+  })()`);
+  const localCardForAi = await waitFor(async () => {
+    const value = await evaluate(pageConnection, readCard('zh'));
+    return value && value.title === 'Python' && value.text.includes('本地词表 · 离线解释') ? value : null;
+  }, { label: 'local card before AI detail' });
+  const hostBeforeDetail = hostCalls.length;
+  await evaluate(pageConnection, `(() => {
+    const h = window.__TERMLENS_HARNESS;
+    const tree = h.render('shell.overlay/termlens-card', 'zh');
+    const button = h.findButton(tree, 'data-termlens-card-detail', '');
+    if (!button) throw new Error('AI detail button missing');
+    button.props.onClick({ preventDefault: function () {}, stopPropagation: function () {} });
+    return true;
+  })()`);
+  const detailCard = await waitFor(async () => {
+    const value = await evaluate(pageConnection, readCard('zh'));
+    return value && value.text.includes('模拟 AI 解释：Python') && value.text.includes('DeepSeek · AI 解释') ? value : null;
+  }, { label: 'AI detail explanation card', timeout: 5000 });
+  check(hostCalls.length === hostBeforeDetail + 1, 'AI detail button requests a contextual explanation from the host', `hostCalls=${hostCalls.length}`);
+  const detailCall = hostCalls[hostCalls.length - 1];
+  check(detailCall.text === 'Python' && typeof detailCall.context === 'string' && detailCall.context.includes('Python'),
+    'AI detail request carries the term and surrounding context', `detailCall=${JSON.stringify(detailCall)}`);
+  const refreshVisible = await evaluate(pageConnection, `(() => {
+    const h = window.__TERMLENS_HARNESS;
+    const tree = h.render('shell.overlay/termlens-card', 'zh');
+    return !!h.findButton(tree, 'data-termlens-card-refresh', '');
+  })()`);
+  check(refreshVisible === true, 'AI explanation card offers a refresh button');
+  const hostBeforeRefresh = hostCalls.length;
+  await evaluate(pageConnection, `(() => {
+    const h = window.__TERMLENS_HARNESS;
+    const tree = h.render('shell.overlay/termlens-card', 'zh');
+    const button = h.findButton(tree, 'data-termlens-card-refresh', '');
+    if (!button) throw new Error('refresh button missing');
+    button.props.onClick({ preventDefault: function () {}, stopPropagation: function () {} });
+    return true;
+  })()`);
+  const refreshedCard = await waitFor(async () => {
+    const value = await evaluate(pageConnection, readCard('zh'));
+    return value && value.text.includes('模拟 AI 解释：Python') && value.text.includes('DeepSeek · AI 解释') && !value.text.includes('正在解释') ? value : null;
+  }, { label: 'refreshed AI explanation card', timeout: 5000 });
+  check(hostCalls.length === hostBeforeRefresh + 1, 'refresh bypasses the cache and asks the host for a fresh explanation', `hostCalls=${hostCalls.length}`);
+  await evaluate(pageConnection, `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); true`);
+  await waitFor(async () => (await evaluate(pageConnection, readCard('zh'))) === null, { label: 'AI detail card closed', timeout: 3000 });
+
+  // 10. dispose 清理全部高亮。
   await evaluate(pageConnection, `(() => {
     const h = window.__TERMLENS_HARNESS;
     for (const effect of h.effects) {

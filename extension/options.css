@@ -72,6 +72,8 @@ input, select {
 }
 
 input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.16); }
+input[type="checkbox"] { width: auto; height: auto; margin: 0; accent-color: var(--accent); }
+.field label.check { display: flex; align-items: center; gap: 8px; margin-bottom: 0; font-size: 13px; color: var(--text); }
 
 .key-row { display: flex; gap: 8px; }
 .key-row input { flex: 1 1 auto; min-width: 0; }

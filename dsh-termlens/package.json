@@ -1,9 +1,9 @@
 {
   "name": "@local/dsh-termlens",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "private": true,
   "license": "MIT",
-  "description": "Highlight technical terms in DSH chat messages, show local offline explanations on click, and explain selected chat text in place with DeepSeek BYOK (glossary first, cached, opt-in).",
+  "description": "Highlight technical terms in DSH chat messages with richer local glossary explanations, optional DeepSeek BYOK details with date-aware prompts and cached answers, and auto-updating glossary feeds.",
   "type": "module",
   "exports": {
     ".": "./index.js",

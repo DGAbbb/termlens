@@ -15,6 +15,23 @@ import { setTimeout as delay } from 'node:timers/promises';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const extensionDir = path.join(root, 'extension');
 const edgePath = process.env.EDGE_PATH || 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
+const updatedGlossaryFeed = (() => {
+  const bundled = JSON.parse(readFileSync(path.join(root, 'core', 'glossary.json'), 'utf8'));
+  return {
+    ...bundled,
+    version: '2099.01.01',
+    updatedAt: new Date().toISOString(),
+    entries: bundled.entries.concat([{
+      id: 'test-extension-feed-entry',
+      term: '量子退火',
+      aliases: [],
+      category: '交叉学科',
+      definition: '离线验收用的新词条。',
+      detail: '用于验证扩展在词表更新后无需刷新页面即可高亮新术语。',
+      volatile: true
+    }])
+  };
+})();
 
 if (typeof WebSocket !== 'function') {
   console.error('FAIL: this Node version has no global WebSocket; Node 22+ is required for the CDP client.');
@@ -140,12 +157,16 @@ const extensionCardExpression = `(() => {
   const root = host && host.shadowRoot;
   const card = root && root.querySelector('.card');
   if (!card || card.hidden) return null;
+  const detail = root.querySelector('.detail');
+  const refresh = root.querySelector('.refresh');
   return {
     title: root.querySelector('.title').textContent,
     body: root.querySelector('.body').textContent,
     source: root.querySelector('.src').textContent,
     category: root.querySelector('.cat').textContent,
     settingsHidden: root.querySelector('.settings') ? root.querySelector('.settings').hidden : null,
+    detailHidden: detail ? detail.hidden : null,
+    refreshHidden: refresh ? refresh.hidden : null,
     busy: card.getAttribute('aria-busy')
   };
 })()`;
@@ -378,10 +399,22 @@ try {
     log(`info: connected to TermLens service worker (${workerConnectionFound.target.url})`);
 
     // P1-A 带 Key 的划词解释：CDP 拦截后台对 DeepSeek 的请求，按真实响应形状返回固定解释。
+    // v0.3 同时拦截词表源站请求，返回一个带新版本号和新术语的 feed。
     const deepseekRequests = [];
+    const glossaryRequests = [];
     workerConnection.onEvent((message) => {
       if (message.method !== 'Fetch.requestPaused') return;
       const { requestId, request } = message.params;
+      if (String(request.url).startsWith('https://raw.githubusercontent.com/')) {
+        glossaryRequests.push({ url: request.url, method: request.method });
+        void workerConnection.send('Fetch.fulfillRequest', {
+          requestId,
+          responseCode: 200,
+          responseHeaders: [{ name: 'Content-Type', value: 'application/json; charset=utf-8' }],
+          body: Buffer.from(JSON.stringify(updatedGlossaryFeed), 'utf8').toString('base64')
+        }).catch(() => {});
+        return;
+      }
       let body = null;
       try { body = request.postData ? JSON.parse(request.postData) : null; } catch { body = null; }
       deepseekRequests.push({
@@ -399,7 +432,10 @@ try {
       }).catch(() => {});
     });
     await workerConnection.send('Fetch.enable', {
-      patterns: [{ urlPattern: 'https://api.deepseek.com/*', requestStage: 'Request' }]
+      patterns: [
+        { urlPattern: 'https://api.deepseek.com/*', requestStage: 'Request' },
+        { urlPattern: 'https://raw.githubusercontent.com/*', requestStage: 'Request' }
+      ]
     });
     await evaluate(workerConnection, `new Promise((resolve) => chrome.storage.local.set({ 'termlens.settings': { apiKey: 'sk-mock', model: 'deepseek-chat' } }, () => resolve({ ok: true })))`);
     await evaluate(workerConnection, `new Promise((resolve) => chrome.storage.local.remove('termlens.cache', () => resolve({ ok: true })))`);
@@ -450,6 +486,63 @@ try {
     await pressEscape(pageConnection);
     await waitFor(async () => (await readExtensionCard(pageConnection)) === null, { label: 'cached card closed', timeout: 3000 });
 
+    // 词表命中卡片的深度内容与 AI 详情/重新获取（v0.3）。
+    await evaluate(pageConnection, `window.getSelection().removeAllRanges(); document.dispatchEvent(new Event('selectionchange')); true`);
+    const pythonPoint = await waitFor(async () => evaluate(pageConnection, `(() => {
+      const sentence = document.querySelector('#sentence');
+      if (sentence) sentence.scrollIntoView({ block: 'center' });
+      const ranges = CSS.highlights.get('termlens-match');
+      const list = ranges ? [...ranges] : [];
+      const range = list.find((item) => item.toString() === 'Python'
+        && item.startContainer.parentElement
+        && item.startContainer.parentElement.closest('a#linkWithTerm'));
+      if (!range) return null;
+      const rect = range.getBoundingClientRect();
+      if (!rect || (rect.width === 0 && rect.height === 0)) return null;
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    })()`), { label: 'Python highlight position for AI detail' });
+    await clickAt(pageConnection, pythonPoint);
+    const localDetailCard = await waitFor(async () => {
+      const card = await readExtensionCard(pageConnection);
+      return card && card.title === 'Python' && card.body.includes('Python 是 AI 与数据领域最常用的语言之一') ? card : null;
+    }, { label: 'local Python card with deeper detail' });
+    check(localDetailCard.detailHidden === false && localDetailCard.refreshHidden === true,
+      'glossary card shows AI detail button and hides refresh', `card: ${JSON.stringify(localDetailCard)}`);
+
+    const deepseekBeforeDetail = deepseekRequests.length;
+    await evaluate(pageConnection, `(() => {
+      const root = document.querySelector('#termlens-popover-host').shadowRoot;
+      const button = root.querySelector('.detail');
+      if (!button || button.hidden) throw new Error('detail button missing');
+      button.click();
+      return true;
+    })()`);
+    const detailCard = await waitFor(async () => {
+      const card = await readExtensionCard(pageConnection);
+      return card && card.title === 'Python' && card.source === 'DeepSeek · AI 解释' && card.busy === 'false' ? card : null;
+    }, { label: 'DeepSeek AI detail card for Python', timeout: 10000 });
+    check(deepseekRequests.length === deepseekBeforeDetail + 1, 'AI 详情 sends one DeepSeek request',
+      `deepSeek requests: ${deepseekRequests.length}`);
+    check(detailCard.refreshHidden === false, 'AI detail card shows the refresh button');
+
+    const deepseekBeforeRefresh = deepseekRequests.length;
+    await evaluate(pageConnection, `(() => {
+      const root = document.querySelector('#termlens-popover-host').shadowRoot;
+      const button = root.querySelector('.refresh');
+      if (!button || button.hidden) throw new Error('refresh button missing');
+      button.click();
+      return true;
+    })()`);
+    await waitFor(async () => deepseekRequests.length === deepseekBeforeRefresh + 1,
+      { label: 'refresh sends a fresh DeepSeek request', timeout: 10000 });
+    await waitFor(async () => {
+      const card = await readExtensionCard(pageConnection);
+      return card && card.title === 'Python' && card.source === 'DeepSeek · AI 解释' && card.busy === 'false' ? card : null;
+    }, { label: 'refreshed AI detail card for Python', timeout: 10000 });
+    log('PASS 重新获取 bypasses the cache and re-requests the AI explanation');
+    await pressEscape(pageConnection);
+    await waitFor(async () => (await readExtensionCard(pageConnection)) === null, { label: 'AI detail card closed', timeout: 3000 });
+
     // 选项页冒烟：显示已保存设置与缓存条数，清空缓存生效。
     await evaluate(workerConnection, `new Promise((resolve) => chrome.runtime.openOptionsPage(() => resolve({ ok: true })))`);
     const optionsTarget = await waitFor(async () => {
@@ -463,13 +556,62 @@ try {
         const keyInput = document.getElementById('apiKey');
         const model = document.getElementById('model');
         const count = document.getElementById('cacheCount');
+        const auto = document.getElementById('autoUpdateGlossary');
+        const glossaryInfo = document.getElementById('glossaryInfo');
         if (!keyInput || !model || !count) return null;
-        return { key: keyInput.value, model: model.value, count: count.textContent };
+        return {
+          key: keyInput.value,
+          model: model.value,
+          count: count.textContent,
+          autoUpdate: auto ? auto.checked : null,
+          glossaryInfo: glossaryInfo ? glossaryInfo.textContent : ''
+        };
       })()`);
       return info && info.key === 'sk-mock' ? info : null;
     }, { label: 'options page loaded saved settings', timeout: 6000 });
-    check(optionsInfo.model === 'deepseek-chat' && optionsInfo.count.includes('1'),
+    check(optionsInfo.model === 'deepseek-chat' && optionsInfo.count.includes('2'),
       'options page shows the saved model and cached entry count', `options: ${JSON.stringify(optionsInfo)}`);
+    check(optionsInfo.autoUpdate === true, 'options page enables automatic glossary updates by default',
+      `options: ${JSON.stringify(optionsInfo)}`);
+
+    const glossaryBefore = glossaryRequests.length;
+    await evaluate(optionsConnection, `document.getElementById('updateGlossary').click(); true`);
+    await waitFor(async () => glossaryRequests.length > glossaryBefore,
+      { label: 'glossary feed request from the options page', timeout: 8000 });
+    const glossaryRequest = glossaryRequests[glossaryRequests.length - 1];
+    check(glossaryRequest.url === 'https://raw.githubusercontent.com/DGAbbb/termlens/main/core/glossary.json'
+      && glossaryRequest.method === 'GET',
+      'manual glossary check requests the published raw feed', `request: ${JSON.stringify(glossaryRequest)}`);
+    const glossaryUi = await waitFor(async () => evaluate(optionsConnection, `(() => {
+      const info = document.getElementById('glossaryInfo');
+      const status = document.getElementById('glossaryStatus');
+      if (!info || !status) return null;
+      return info.textContent.includes('2099.01.01') ? { info: info.textContent, status: status.textContent } : null;
+    })()`), { label: 'options page shows the refreshed glossary version', timeout: 8000 });
+    check(/词表已更新|词表已是最新版本/.test(glossaryUi.status) && glossaryUi.info.includes('2099.01.01'),
+      'options page reports the glossary update and new version', `glossary UI: ${JSON.stringify(glossaryUi)}`);
+    const storedGlossary = JSON.parse(await evaluate(workerConnection, `new Promise((resolve) => chrome.storage.local.get('termlens.glossary', (data) => resolve(JSON.stringify(data['termlens.glossary'] || null))))`));
+    check(storedGlossary && storedGlossary.feed && storedGlossary.feed.version === '2099.01.01'
+      && storedGlossary.feed.entries.some((entry) => entry.term === '量子退火'),
+      'updated glossary feed is cached in extension storage');
+
+    await evaluate(pageConnection, `(() => {
+      const result = document.createElement('p');
+      result.id = 'glossary-dynamic';
+      result.textContent = '词表更新验收：量子退火。';
+      document.querySelector('#sentence').parentElement.appendChild(result);
+      return true;
+    })()`);
+    const updatedHighlight = await waitFor(async () => evaluate(pageConnection, `(() => {
+      const ranges = CSS.highlights.get('termlens-match');
+      const list = ranges ? [...ranges] : [];
+      const range = list.find((item) => item.toString() === '量子退火'
+        && item.startContainer.parentElement
+        && item.startContainer.parentElement.closest('#glossary-dynamic'));
+      return !!range;
+    })()`), { label: 'new glossary term highlighted without page reload', timeout: 8000 });
+    check(updatedHighlight === true, 'new glossary term is highlighted after the live glossary update');
+
     await evaluate(optionsConnection, `document.getElementById('clearCache').click(); true`);
     const clearedCache = await waitFor(async () => evaluate(optionsConnection, `new Promise((resolve) => chrome.storage.local.get('termlens.cache', (data) => {
       const cache = data['termlens.cache'];

@@ -8,19 +8,20 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
-  var VERSION = '0.1.0';
+  var VERSION = '0.2.0';
   var ENDPOINT = 'https://api.deepseek.com/chat/completions';
   var DEFAULT_MODEL = 'deepseek-chat';
   var MODELS = ['deepseek-chat', 'deepseek-reasoner'];
-  var MAX_TEXT = 400;
-  var MAX_CONTEXT = 600;
+  var MAX_TEXT = 600;
+  var MAX_CONTEXT = 1200;
   var MAX_API_KEY = 512;
-  var CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+  // 快速演进的领域隔几天就可能变化，缓存只保留 7 天；用户可随时点“重新获取”强制刷新。
+  var CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
   var CACHE_LIMIT = 100;
-  var PROMPT_VERSION = 'v1';
+  var PROMPT_VERSION = 'v2';
   var EDGE_PUNCTUATION = /^[\s\u3000"'“”‘’()（）\[\]【】,，.。;；:：!！?？、]+|[\s\u3000"'“”‘’()（）\[\]【】,，.。;；:：!！?？、]+$/g;
 
-  var SYSTEM_PROMPT = '你是术语解释助手。请用简体中文，针对“选中文本”，结合“上下文”，用 1 到 2 句简短的话解释它的含义；如果它是术语或缩写，先给出通用定义，再说明它在本段中的具体所指。只输出解释正文，不要标题、列表、Markdown 或引号。若上下文不足以判断，请直说需要更多上下文，不要编造。';
+  var SYSTEM_PROMPT = '你是术语解释助手。请用简体中文，针对“选中文本”，结合“上下文”，给出准确、有深度且易读的解释。要求：\n1. 先用一句话说明它的含义或身份；如果是术语/缩写，写出全称与通用定义。\n2. 解释它在本段语境中的具体所指、作用或影响，必要时补充关键机制、步骤或容易混淆的区别。\n3. 给出一个简短的具体例子或常见使用场景。\n4. 如涉及快速演进的领域（如 AI 模型、框架、版本、工具），明确说明你知识的时间范围，并提醒用户以官方最新文档确认；不确定或超出知识范围时直接说明，不要编造。\n5. 使用“1.”“2.”编号分段，只输出纯文本解释，不要标题、Markdown 代码块或引号。';
 
   function collapse(value) {
     return String(value).replace(/\s+/g, ' ').trim();
@@ -56,19 +57,36 @@
     return { ok: true, text: text, context: context };
   }
 
-  function buildMessages(text, context) {
+  function formatDate(now) {
+    var date = new Date(typeof now === 'number' ? now : Date.now());
+    if (isNaN(date.getTime())) date = new Date();
+    var month = String(date.getMonth() + 1).padStart(2, '0');
+    var day = String(date.getDate()).padStart(2, '0');
+    return date.getFullYear() + '-' + month + '-' + day;
+  }
+
+  function buildMessages(text, context, now) {
     return [
       { role: 'system', content: SYSTEM_PROMPT },
-      { role: 'user', content: '选中文本：' + text + '\n\n上下文：' + (context || '（无）') }
+      {
+        role: 'user',
+        content: '当前日期（供判断时效）：' + formatDate(now)
+          + '\n\n选中文本：' + text
+          + '\n\n上下文：' + (context || '（无）')
+      }
     ];
   }
 
   function buildRequestBody(options) {
     return {
       model: sanitizeModel(options && options.model),
-      messages: buildMessages(normalizeText(options && options.text), normalizeContext(options && options.context)),
-      temperature: 0.3,
-      max_tokens: 260,
+      messages: buildMessages(
+        normalizeText(options && options.text),
+        normalizeContext(options && options.context),
+        options && options.now
+      ),
+      temperature: 0.4,
+      max_tokens: 700,
       stream: false
     };
   }
@@ -101,7 +119,12 @@
       : (typeof fetch === 'function' ? fetch : null);
     if (!fetchImpl) return { ok: false, code: 'NETWORK' };
 
-    var body = buildRequestBody({ model: options.model, text: input.text, context: input.context });
+    var body = buildRequestBody({
+      model: options.model,
+      text: input.text,
+      context: input.context,
+      now: options.now
+    });
     var controller = typeof AbortController === 'function' ? new AbortController() : null;
     var timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 25000;
     var timeoutTimer = controller
@@ -217,6 +240,8 @@
     MAX_API_KEY: MAX_API_KEY,
     CACHE_TTL_MS: CACHE_TTL_MS,
     CACHE_LIMIT: CACHE_LIMIT,
+    PROMPT_VERSION: PROMPT_VERSION,
+    formatDate: formatDate,
     normalizeText: normalizeText,
     normalizeContext: normalizeContext,
     lookupCandidates: lookupCandidates,

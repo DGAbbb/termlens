@@ -1,6 +1,7 @@
 # Local research and old prototypes (not part of the project)
 .dsh-inspect/
 dsh-term-hint/
+tools/.tmp-glossary/
 
 # Dependencies
 node_modules/

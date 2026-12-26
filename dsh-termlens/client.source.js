@@ -14,6 +14,7 @@ const SOURCE_SELECTOR = '[data-text-interaction-source]';
 const SELECTION_SKIP_SELECTOR = 'textarea,input,select,option,[contenteditable]';
 const SKIP_SELECTOR = 'script,style,noscript,textarea,input,select,option,button,svg,math,pre,code,kbd,samp,[contenteditable],[data-termlens-ignore],[data-termlens-card],[data-termlens-toggle],[data-termlens-explain],[data-termlens-settings]';
 const HOST_ROUTE = '/termlens/explain';
+const GLOSSARY_ROUTE = '/termlens/glossary';
 const HIGHLIGHT_CSS = '::highlight(termlens-dsh) {'
   + ' background-color: rgba(59, 130, 246, 0.22); color: inherit;'
   + ' text-decoration-line: underline; text-decoration-color: rgba(59, 130, 246, 0.85);'
@@ -62,7 +63,32 @@ const ZH = {
   'settings.cacheLabel': '本地缓存',
   'settings.cacheCount': '已保存解释',
   'settings.keyTooLong': 'API Key 过长。',
+  'settings.autoUpdate': '每天自动检查词表更新（最多一次）',
+  'settings.glossaryCurrent': '当前词表',
+  'settings.glossaryCheck': '立即检查词表更新',
+  'settings.glossaryChecking': '正在检查词表更新…',
+  'settings.glossaryUpdated': '已更新到最新词表。',
+  'settings.glossaryLatest': '词表已是最新。',
+  'settings.glossaryDisabled': '自动检查已关闭。',
+  'explain.aiDetail': 'AI 详情',
+  'explain.refresh': '重新获取',
   'card.close': '关闭',
+  'card.example': '例',
+  'card.volatile': '该领域变化较快，具体信息请以最新官方文档为准。',
+  'glossary.error.unknown': '词表更新失败，请稍后再试。',
+  'glossary.error.GLOSSARY_NETWORK': '无法连接词表源，请检查网络。',
+  'glossary.error.GLOSSARY_UPSTREAM': '词表源暂时不可用。',
+  'glossary.error.GLOSSARY_BAD_SCHEMA': '词表源格式不兼容。',
+  'glossary.error.GLOSSARY_TIMEOUT': '词表更新超时。',
+  'glossary.error.AUTO_DISABLED': '自动更新已关闭。',
+  'glossary.error.HOST_ROUTE_MISSING': 'DSH 宿主路由尚未就绪，请完全重启 DSH 后重试。',
+  'glossary.error.NO_SERVICE': '请求服务不可用，请稍后再试。',
+  'glossary.error.NETWORK': '网络请求失败，请检查网络连接。',
+  'glossary.error.BAD_RESPONSE': '词表服务返回了无法解析的内容。',
+  'glossary.error.TIMEOUT': '请求超时，请稍后再试。',
+  'glossary.error.METHOD_NOT_ALLOWED': '请求方法不被支持。',
+  'glossary.error.BODY_TOO_LARGE': '请求内容过长。',
+  'glossary.error.BAD_REQUEST': '请求参数有误。',
   'card.source.local': '本地词表 · 离线解释',
   'card.source.loading': 'DeepSeek · 解释中',
   'card.source.llm': 'DeepSeek · AI 解释',
@@ -111,7 +137,32 @@ const EN = {
   'settings.cacheLabel': 'Local cache',
   'settings.cacheCount': 'Saved explanations',
   'settings.keyTooLong': 'The API key is too long.',
+  'settings.autoUpdate': 'Automatically check glossary updates once a day',
+  'settings.glossaryCurrent': 'Current glossary',
+  'settings.glossaryCheck': 'Check glossary updates now',
+  'settings.glossaryChecking': 'Checking glossary updates…',
+  'settings.glossaryUpdated': 'Glossary updated to the latest version.',
+  'settings.glossaryLatest': 'The glossary is already up to date.',
+  'settings.glossaryDisabled': 'Automatic checking is turned off.',
+  'explain.aiDetail': 'AI details',
+  'explain.refresh': 'Refresh',
   'card.close': 'Close',
+  'card.example': 'Example',
+  'card.volatile': 'This field changes quickly; check the latest official documentation for specifics.',
+  'glossary.error.unknown': 'The glossary update failed. Please try again later.',
+  'glossary.error.GLOSSARY_NETWORK': 'Cannot reach the glossary source. Please check your connection.',
+  'glossary.error.GLOSSARY_UPSTREAM': 'The glossary source is temporarily unavailable.',
+  'glossary.error.GLOSSARY_BAD_SCHEMA': 'The glossary source format is incompatible.',
+  'glossary.error.GLOSSARY_TIMEOUT': 'The glossary update timed out.',
+  'glossary.error.AUTO_DISABLED': 'Automatic updates are turned off.',
+  'glossary.error.HOST_ROUTE_MISSING': 'The DSH host route is not ready yet. Fully restart DSH and try again.',
+  'glossary.error.NO_SERVICE': 'The update service is unavailable.',
+  'glossary.error.NETWORK': 'Network request failed. Please check your connection.',
+  'glossary.error.BAD_RESPONSE': 'The glossary service returned an unreadable response.',
+  'glossary.error.TIMEOUT': 'The request timed out. Please try again later.',
+  'glossary.error.METHOD_NOT_ALLOWED': 'The request method is not supported.',
+  'glossary.error.BODY_TOO_LARGE': 'The request payload is too large.',
+  'glossary.error.BAD_REQUEST': 'The request parameters are invalid.',
   'card.source.local': 'Local glossary · offline',
   'card.source.loading': 'DeepSeek · asking',
   'card.source.llm': 'DeepSeek · AI explanation',
@@ -180,14 +231,16 @@ function readSettings() {
   }
   return {
     apiKey: parsed && typeof parsed.apiKey === 'string' ? parsed.apiKey : '',
-    model: parsed && typeof parsed.model === 'string' ? LLM.sanitizeModel(parsed.model) : LLM.DEFAULT_MODEL
+    model: parsed && typeof parsed.model === 'string' ? LLM.sanitizeModel(parsed.model) : LLM.DEFAULT_MODEL,
+    autoUpdateGlossary: parsed && typeof parsed.autoUpdateGlossary === 'boolean' ? parsed.autoUpdateGlossary : true
   };
 }
 
 function writeSettings(settings) {
   writeRaw(SETTINGS_KEY, JSON.stringify({
     apiKey: settings && typeof settings.apiKey === 'string' ? settings.apiKey : '',
-    model: settings ? LLM.sanitizeModel(settings.model) : LLM.DEFAULT_MODEL
+    model: settings ? LLM.sanitizeModel(settings.model) : LLM.DEFAULT_MODEL,
+    autoUpdateGlossary: settings ? settings.autoUpdateGlossary !== false : true
   }));
 }
 
@@ -225,6 +278,14 @@ function llmErrorText(t, code) {
   return typeof text === 'string' && text !== key ? text : t('llm.error.unknown');
 }
 
+function composeLocalBody(result) {
+  if (!result) return '';
+  const parts = [];
+  if (result.oneLiner) parts.push(result.oneLiner);
+  if (result.detail) parts.push(result.detail);
+  return parts.join('\n\n');
+}
+
 let enabled = readEnabled();
 let activeCard = null;
 let requestSeq = 0;
@@ -232,6 +293,20 @@ let selectionInfo = EMPTY_SELECTION;
 const enabledListeners = new Set();
 const cardListeners = new Set();
 const selectionListeners = new Set();
+let glossaryState = {
+  version: (typeof TermLensBundledFeed !== 'undefined' && TermLensBundledFeed && typeof TermLensBundledFeed.version === 'string')
+    ? TermLensBundledFeed.version
+    : '',
+  updatedAt: (typeof TermLensBundledFeed !== 'undefined' && TermLensBundledFeed && typeof TermLensBundledFeed.updatedAt === 'string')
+    ? TermLensBundledFeed.updatedAt
+    : '',
+  source: 'bundled',
+  checkedAt: 0,
+  autoUpdateGlossary: readSettings().autoUpdateGlossary,
+  statusKey: '',
+  busy: false
+};
+const glossaryListeners = new Set();
 
 function emit(listeners) {
   listeners.forEach(function (listener) {
@@ -270,6 +345,20 @@ function getSelectionSnapshot() {
   return selectionInfo;
 }
 
+function subscribeGlossary(listener) {
+  glossaryListeners.add(listener);
+  return function () { glossaryListeners.delete(listener); };
+}
+
+function getGlossarySnapshot() {
+  return glossaryState;
+}
+
+function setGlossaryState(patch) {
+  glossaryState = Object.assign({}, glossaryState, patch);
+  emit(glossaryListeners);
+}
+
 function sameRect(a, b) {
   if (!a || !b) return !a && !b;
   return a.left === b.left && a.top === b.top && a.right === b.right && a.bottom === b.bottom;
@@ -296,13 +385,13 @@ function closeCard() {
   if (activeCard !== null) setActiveCard(null);
 }
 
-async function requestHostExplain(payload) {
+async function requestHostJson(route, payload, timeoutMs) {
   if (typeof globalThis.fetch !== 'function') return { ok: false, code: 'NETWORK' };
   const abort = typeof AbortController === 'function' ? new AbortController() : null;
-  const timeout = abort ? setTimeout(function () { abort.abort(); }, 32000) : 0;
+  const timeout = abort ? setTimeout(function () { abort.abort(); }, timeoutMs) : 0;
   let response;
   try {
-    response = await globalThis.fetch(HOST_ROUTE, {
+    response = await globalThis.fetch(route, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -328,6 +417,14 @@ async function requestHostExplain(payload) {
   }
   if (!data || typeof data !== 'object') return { ok: false, code: 'BAD_RESPONSE' };
   return data;
+}
+
+function requestHostExplain(payload) {
+  return requestHostJson(HOST_ROUTE, payload, 32000);
+}
+
+function requestHostGlossary(payload) {
+  return requestHostJson(GLOSSARY_ROUTE, payload, 16000);
 }
 
 /* 把当前 DOM 中的已渲染聊天文本与本地词表做匹配，并维护高亮与点击命中。不修改任何聊天 DOM。 */
@@ -526,14 +623,30 @@ const controller = (function () {
     return requestSeq;
   }
 
+  function contextForRange(range, text) {
+    const startElement = elementFor(range && range.startContainer);
+    if (!startElement || typeof startElement.closest !== 'function') return '';
+    const contextRoot = startElement.closest(SOURCE_SELECTOR);
+    if (!contextRoot) return '';
+    const full = String(contextRoot.textContent || '').replace(/\s+/g, ' ').trim();
+    const needle = String(text || '');
+    const index = full.indexOf(needle);
+    let context = full;
+    if (index >= 0) context = full.slice(Math.max(0, index - 200), Math.min(full.length, index + needle.length + 200));
+    return context.slice(0, LLM.MAX_CONTEXT);
+  }
+
   function showTermCard(match) {
     const rect = match.range.getBoundingClientRect();
     if (!rect || (rect.width === 0 && rect.height === 0)) return;
     const result = TermLensCore.explain(match.entryId, match.term);
+    const inputRect = { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
     presentCard({
       kind: 'explain',
       title: result.title || match.term,
-      definition: result.oneLiner,
+      definition: composeLocalBody(result),
+      example: result.example || '',
+      volatile: !!result.volatile,
       category: result.category || '',
       sourceKey: 'card.source.local',
       left: rect.left,
@@ -541,42 +654,34 @@ const controller = (function () {
       bottom: rect.bottom,
       right: rect.right,
       viewportWidth: window.innerWidth,
-      viewportHeight: window.innerHeight
+      viewportHeight: window.innerHeight,
+      inputText: match.term,
+      inputContext: contextForRange(match.range, match.term),
+      inputRect: inputRect,
+      showAiDetailButton: result.source !== 'none',
+      showRefreshButton: false
     });
   }
 
-  function explainSelection() {
-    if (!started) return;
-    // 以点击瞬间的选区为准，避免 80ms 防抖尚未刷新时解释上一段旧选区。
-    const live = readChatSelection();
-    if (!live) return;
-    updateSelection();
-    const info = selectionInfo;
-    if (!info || !info.valid) return;
-    const text = LLM.normalizeText(info.text);
+  function requestAi(info, force) {
+    const text = LLM.normalizeText(info && info.text);
     if (!text) return;
+    const rect = info.rect;
+    const context = info.context || '';
     const base = {
       kind: 'explain',
       title: truncateTitle(text),
       category: '',
-      left: info.rect.left,
-      top: info.rect.top,
-      bottom: info.rect.bottom,
-      right: info.rect.right,
+      left: rect.left,
+      top: rect.top,
+      bottom: rect.bottom,
+      right: rect.right,
       viewportWidth: window.innerWidth,
-      viewportHeight: window.innerHeight
+      viewportHeight: window.innerHeight,
+      inputText: text,
+      inputContext: context,
+      inputRect: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom }
     };
-    const local = lookupLocal(info.text);
-    if (local) {
-      const result = TermLensCore.explain(local.id, local.term);
-      presentCard(Object.assign({}, base, {
-        title: result.title || text,
-        definition: result.oneLiner,
-        category: result.category || '',
-        sourceKey: 'card.source.local'
-      }));
-      return;
-    }
     if (text.length > LLM.MAX_TEXT) {
       presentCard(Object.assign({}, base, {
         definitionKey: 'explain.tooLong',
@@ -595,14 +700,17 @@ const controller = (function () {
       return;
     }
     const model = settings.model || LLM.DEFAULT_MODEL;
-    const cacheKey = LLM.cacheKey(model, text, info.context);
-    const cached = LLM.cacheGet(readCache(), cacheKey);
-    if (cached) {
-      presentCard(Object.assign({}, base, {
-        definition: cached,
-        sourceKey: 'card.source.cache'
-      }));
-      return;
+    const cacheKey = LLM.cacheKey(model, text, context);
+    if (!force) {
+      const cached = LLM.cacheGet(readCache(), cacheKey);
+      if (cached) {
+        presentCard(Object.assign({}, base, {
+          definition: cached,
+          sourceKey: 'card.source.cache',
+          showRefreshButton: true
+        }));
+        return;
+      }
     }
     const token = ++requestSeq;
     setActiveCard(Object.assign({}, base, {
@@ -610,7 +718,7 @@ const controller = (function () {
       sourceKey: 'card.source.loading',
       busy: true
     }));
-    requestHostExplain({ apiKey: apiKey, model: model, text: text, context: info.context }).then(function (result) {
+    requestHostExplain({ apiKey: apiKey, model: model, text: text, context: context }).then(function (result) {
       if (token !== requestSeq) return;
       if (result && result.ok && typeof result.explanation === 'string' && result.explanation.trim()) {
         const explanation = result.explanation.trim();
@@ -618,18 +726,69 @@ const controller = (function () {
         setActiveCard(Object.assign({}, base, {
           definition: explanation,
           sourceKey: 'card.source.llm',
-          busy: false
+          busy: false,
+          showRefreshButton: true
         }));
         return;
       }
       const code = result && typeof result.code === 'string' ? result.code : 'HTTP_ERROR';
+      const needsSettings = code === 'NO_KEY' || code === 'UNAUTHORIZED';
       setActiveCard(Object.assign({}, base, {
         errorCode: code,
         sourceKey: 'card.source.error',
-        showSettingsButton: code === 'NO_KEY' || code === 'UNAUTHORIZED',
+        showSettingsButton: needsSettings,
+        showRefreshButton: !needsSettings,
         busy: false
       }));
     });
+  }
+
+  function explainSelection() {
+    if (!started) return;
+    // 以点击瞬间的选区为准，避免 80ms 防抖尚未刷新时解释上一段旧选区。
+    const live = readChatSelection();
+    if (!live) return;
+    updateSelection();
+    const info = selectionInfo;
+    if (!info || !info.valid) return;
+    const text = LLM.normalizeText(info.text);
+    if (!text) return;
+    const local = lookupLocal(info.text);
+    if (local) {
+      const result = TermLensCore.explain(local.id, local.term);
+      presentCard({
+        kind: 'explain',
+        title: result.title || text,
+        definition: composeLocalBody(result),
+        example: result.example || '',
+        volatile: !!result.volatile,
+        category: result.category || '',
+        sourceKey: 'card.source.local',
+        left: info.rect.left,
+        top: info.rect.top,
+        bottom: info.rect.bottom,
+        right: info.rect.right,
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        inputText: local.term,
+        inputContext: info.context,
+        inputRect: { left: info.rect.left, top: info.rect.top, right: info.rect.right, bottom: info.rect.bottom },
+        showAiDetailButton: result.source !== 'none'
+      });
+      return;
+    }
+    requestAi({ text: text, context: info.context, rect: info.rect }, false);
+  }
+
+  function explainWithAi(force) {
+    if (!activeCard || !activeCard.inputText) return;
+    const rect = activeCard.inputRect || {
+      left: activeCard.left,
+      top: activeCard.top,
+      right: activeCard.right,
+      bottom: activeCard.bottom
+    };
+    requestAi({ text: activeCard.inputText, context: activeCard.inputContext || '', rect: rect }, force === true);
   }
 
   function openSettings() {
@@ -727,10 +886,69 @@ const controller = (function () {
     sync: sync,
     dispose: dispose,
     explainSelection: explainSelection,
+    explainWithAi: explainWithAi,
+    refresh: function () {
+      if (started) rescan();
+    },
     openSettings: openSettings,
     closeCard: closeCard
   };
 })();
+
+function applyGlossaryFeed(feed, source) {
+  try {
+    if (typeof TermLensEngine === 'undefined' || !TermLensEngine
+      || typeof TermLensEngine.validateGlossaryFeed !== 'function'
+      || typeof TermLensEngine.createTermLens !== 'function') return false;
+    const checked = TermLensEngine.validateGlossaryFeed(feed);
+    if (!checked || !checked.ok) return false;
+    TermLensFeed = checked.feed;
+    TermLensCore = TermLensEngine.createTermLens(checked.feed.entries);
+    setGlossaryState({
+      version: checked.feed.version,
+      updatedAt: checked.feed.updatedAt,
+      source: source || 'remote'
+    });
+    controller.refresh();
+    return true;
+  } catch (error) {
+    return false;
+  }
+}
+
+async function refreshGlossaryFromHost(options) {
+  const opts = options || {};
+  const settings = readSettings();
+  const payload = opts.check
+    ? { action: 'check', autoUpdate: settings.autoUpdateGlossary, force: opts.force === true }
+    : { action: 'get' };
+  if (opts.check) setGlossaryState({ busy: true, statusKey: opts.silent ? '' : 'settings.glossaryChecking' });
+  const result = await requestHostGlossary(payload);
+  if (!result || !result.ok) {
+    const code = result && typeof result.code === 'string' ? result.code : 'BAD_RESPONSE';
+    setGlossaryState({
+      busy: false,
+      statusKey: opts.silent ? '' : 'glossary.error.' + code,
+      autoUpdateGlossary: settings.autoUpdateGlossary
+    });
+    return result;
+  }
+  if (result.feed) applyGlossaryFeed(result.feed, opts.check && result.updated ? 'remote' : (result.source || 'cache'));
+  let statusKey = glossaryState.statusKey;
+  if (opts.check) {
+    if (opts.silent) statusKey = '';
+    else if (result.skipped && result.code === 'AUTO_DISABLED') statusKey = 'settings.glossaryDisabled';
+    else if (result.skipped) statusKey = 'settings.glossaryLatest';
+    else statusKey = result.updated ? 'settings.glossaryUpdated' : 'settings.glossaryLatest';
+  }
+  setGlossaryState({
+    busy: false,
+    statusKey: statusKey,
+    checkedAt: typeof result.checkedAt === 'number' ? result.checkedAt : glossaryState.checkedAt,
+    autoUpdateGlossary: settings.autoUpdateGlossary
+  });
+  return result;
+}
 
 function setEnabled(next) {
   const value = !!next;
@@ -831,9 +1049,10 @@ function Toggle(props) {
 
 function SettingsCard(props) {
   const t = props.t;
+  const glossary = React.useSyncExternalStore(subscribeGlossary, getGlossarySnapshot);
   const initial = readSettings();
   const settingsState = React.useState(function () {
-    return { apiKey: initial.apiKey, model: initial.model };
+    return { apiKey: initial.apiKey, model: initial.model, autoUpdateGlossary: initial.autoUpdateGlossary };
   });
   const draft = settingsState[0];
   const setDraft = settingsState[1];
@@ -856,11 +1075,12 @@ function SettingsCard(props) {
       setStatus(t('settings.keyTooLong'));
       return;
     }
-    writeSettings({ apiKey: key, model: draft.model });
+    writeSettings({ apiKey: key, model: draft.model, autoUpdateGlossary: draft.autoUpdateGlossary !== false });
+    setGlossaryState({ autoUpdateGlossary: draft.autoUpdateGlossary !== false });
     controller.closeCard();
   };
   const clearKey = function () {
-    writeSettings({ apiKey: '', model: draft.model });
+    writeSettings({ apiKey: '', model: draft.model, autoUpdateGlossary: draft.autoUpdateGlossary !== false });
     updateField('apiKey', '');
     setStatus(t('settings.clearKey'));
   };
@@ -894,6 +1114,17 @@ function SettingsCard(props) {
   const dangerButtonStyle = Object.assign({}, buttonStyle, {
     color: 'var(--dsw-alias-state-error-primary)'
   });
+  let glossaryStatus = '';
+  if (glossary.statusKey) {
+    if (glossary.statusKey.indexOf('glossary.error.') === 0) {
+      const errorCode = glossary.statusKey.slice('glossary.error.'.length);
+      const key = 'glossary.error.' + errorCode;
+      const text = t(key);
+      glossaryStatus = typeof text === 'string' && text !== key ? text : t('glossary.error.unknown');
+    } else {
+      glossaryStatus = t(glossary.statusKey);
+    }
+  }
   return h('div', {
     'data-termlens-card': '',
     'data-termlens-settings-card': '',
@@ -970,10 +1201,46 @@ function SettingsCard(props) {
         return h('option', { key: model, value: model }, model);
       }))
     ),
+    h('label', {
+      style: {
+        display: 'flex',
+        alignItems: 'center',
+        gap: '6px',
+        marginBottom: '12px',
+        fontSize: '11px',
+        color: 'var(--dsw-alias-label-caption)'
+      }
+    },
+      h('input', {
+        type: 'checkbox',
+        'data-termlens-auto-update': '',
+        checked: draft.autoUpdateGlossary !== false,
+        onChange: function (event) { updateField('autoUpdateGlossary', !!event.target.checked); }
+      }),
+      h('span', null, t('settings.autoUpdate'))
+    ),
     h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '10px' } },
       h('button', { type: 'button', 'data-termlens-save': '', onClick: save, style: primaryButtonStyle }, t('settings.save')),
       h('button', { type: 'button', 'data-termlens-cancel': '', onClick: function () { controller.closeCard(); }, style: buttonStyle }, t('settings.cancel')),
       h('button', { type: 'button', 'data-termlens-clear-key': '', onClick: clearKey, style: dangerButtonStyle }, t('settings.clearKey'))
+    ),
+    h('div', { style: { paddingTop: '8px', marginBottom: '8px', borderTop: '1px solid var(--dsw-alias-border-l1)' } },
+      h('div', { style: { fontSize: '11px', color: 'var(--dsw-alias-label-caption)' } },
+        t('settings.glossaryCurrent') + ': ' + (glossary.version || '-')
+          + (glossary.updatedAt ? ' · ' + String(glossary.updatedAt).slice(0, 10) : '')
+      ),
+      h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', marginTop: '5px' } },
+        h('button', {
+          type: 'button',
+          'data-termlens-check-glossary': '',
+          disabled: !!glossary.busy,
+          onClick: function () { void refreshGlossaryFromHost({ check: true, force: true, silent: false }); },
+          style: buttonStyleFor(!!glossary.busy)
+        }, glossary.busy ? t('settings.glossaryChecking') : t('settings.glossaryCheck'))
+      ),
+      glossaryStatus
+        ? h('p', { style: { margin: '5px 0 0', fontSize: '11px', color: 'var(--dsw-alias-label-caption)' } }, glossaryStatus)
+        : null
     ),
     h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', paddingTop: '8px', borderTop: '1px solid var(--dsw-alias-border-l1)', fontSize: '11px', color: 'var(--dsw-alias-label-caption)' } },
       h('span', null, t('settings.cacheLabel') + ': ' + cacheCount + ' / ' + LLM.CACHE_LIMIT),
@@ -1075,6 +1342,30 @@ function TermCard(props) {
         wordBreak: 'break-word'
       }
     }, body),
+    card.example
+      ? h('p', {
+        style: {
+          margin: '6px 0 0',
+          paddingLeft: '8px',
+          borderLeft: '2px solid var(--dsw-alias-border-l1)',
+          fontSize: '12px',
+          lineHeight: '1.55',
+          color: 'var(--dsw-alias-label-secondary)',
+          whiteSpace: 'pre-wrap',
+          wordBreak: 'break-word'
+        }
+      }, t('card.example') + '：' + card.example)
+      : null,
+    card.volatile
+      ? h('p', {
+        style: {
+          margin: '6px 0 0',
+          fontSize: '11px',
+          lineHeight: '1.45',
+          color: 'var(--dsw-alias-label-caption)'
+        }
+      }, t('card.volatile'))
+      : null,
     h('div', {
       style: {
         display: 'flex',
@@ -1101,6 +1392,29 @@ function TermCard(props) {
         }, card.category)
         : null,
       h('span', { style: { marginLeft: 'auto' } }, finalSource),
+      card.showAiDetailButton
+        ? h('button', {
+          type: 'button',
+          'data-termlens-card-detail': '',
+          onClick: function (event) {
+            event.preventDefault();
+            controller.explainWithAi(false);
+          },
+          style: Object.assign({}, buttonStyle, { height: '22px', padding: '0 8px', fontSize: '11px' })
+        }, t('explain.aiDetail'))
+        : null,
+      card.showRefreshButton
+        ? h('button', {
+          type: 'button',
+          'data-termlens-card-refresh': '',
+          disabled: !!card.busy,
+          onClick: function (event) {
+            event.preventDefault();
+            controller.explainWithAi(true);
+          },
+          style: buttonStyleFor(!!card.busy)
+        }, t('explain.refresh'))
+        : null,
       card.showSettingsButton
         ? h('button', {
           type: 'button',
@@ -1136,6 +1450,13 @@ return {
       controller.sync();
       return function () { controller.dispose(); };
     }, 'dsh-termlens: highlighter');
+
+    const initialSettings = readSettings();
+    if (initialSettings.autoUpdateGlossary) {
+      void refreshGlossaryFromHost({ check: true, force: false, silent: true });
+    } else {
+      void refreshGlossaryFromHost({ silent: true });
+    }
 
     ctx.slots.inject('conversation.input.left', function () {
       return ctx.slots.register({
