@@ -14,6 +14,7 @@
 - `test-page/sample.html` —— 扩展验收页（示例句、链接内术语不跳转、输入框/代码跳过、最长匹配、动态内容、划词解释、深度解释与词表更新）。
 - `test-page/dsh-harness.html` —— DSH 客户端离线验收页：模拟聊天 DOM 与最小宿主桩（模块加载器、ctx、React 钩子），只用于验证，不是 DSH 应用本身。
 - `tools/build.mjs` —— 把共享内核、词表与 LLM 工具拼（内联）进扩展与 DSH 插件的运行文件；生成文件不要手改。
+- `tools/release-dsh.mjs` —— 发布脚本：重新构建并打包 `dsh-termlens`，创建/校验 GitHub Release `v<version>` 并上传插件市场使用的 `termlens-dsh-<version>.tgz`。
 - `tools/e2e-extension.mjs` —— 用本机 Edge 无头模式加载扩展的端到端验收（含本地划词、无 Key 提示、DeepSeek 请求/缓存模拟、AI 详情/重新获取、词表在线更新与设置页清缓存、开关往返）。
 - `tools/e2e-dsh-client.mjs` —— 用本机 Edge 无头模式跑 DSH 客户端构建产物的离线逻辑验收（不启动 DSH）。
 - `tools/live-deepseek.mjs` —— 可选的手动真实 DeepSeek API 冒烟（默认不运行；Key 只从环境变量 `DEEPSEEK_API_KEY` 读取，不写入项目）。
@@ -62,6 +63,19 @@ npm run e2e:dsh    # 加载 dsh-termlens/client.js，在模拟聊天 DOM 上验�
 ```
 
 `e2e:dsh` 是离线逻辑验收，验证的是构建产物与浏览器 DOM 行为；它不启动真实 DSH GUI，因此 DSH 界面里的按钮外观、卡片视觉与槽位渲染仍需在 DSH 中人工确认。`e2e:ext` 中 DeepSeek 请求由 CDP Fetch 拦截并返回固定响应，验证的是请求形状、缓存与界面流程，不是真实 API 账号验证。
+
+### 发布并同步 DSH 插件市场
+
+插件市场（`dshmarket`）的收录列表位于 `awesome-dsh-plugin/awesome-dsh-plugin` 的 `data/plugins/`。每个版本要同时完成 GitHub Release 与收录条目更新，市场才能识别版本并提供对应安装包：
+
+1. 同步版本号：根 `package.json`、`extension/manifest.json`、`dsh-termlens/package.json` 保持一致，并更新 `tests/build.test.mjs` 的版本断言与本文件更新记录。
+2. 跑质量门：`npm test`、`npm run e2e:dsh`、`npm run e2e:ext`。
+3. 提交并推送 `main`。
+4. 生成 GitHub Release：`npm run release:dsh`。脚本会重新构建、打包 `dsh-termlens`、创建 `v<version>` Release 并上传 `termlens-dsh-<version>.tgz`；需要 `GITHUB_TOKEN` 或本机 git 凭据管理器中已登录的 GitHub 凭据（令牌只在内存中使用）。`node tools/release-dsh.mjs --dry-run` 只做本地构建和打包检查。
+5. 更新 `awesome-dsh-plugin/awesome-dsh-plugin` 的 `data/plugins/DGAbbb__termlens--dsh-termlens.yml`：把 `tarball` 改为 `https://github.com/DGAbbb/termlens/releases/download/v<version>/termlens-dsh-<version>.tgz`，功能或简介变化时同步 `description.en` / `description.zh`；推送到开放 PR 的分支，或新建 PR。CI 会重新检查，仓库满足一天年龄后会自动通过。
+6. 等 PR 合并后，市场会随新 Release 显示对应版本与安装包。
+
+> 仅推送代码而不创建 GitHub Release、不更新条目 `tarball` 时，市场看不到版本更新；因此每次发版都要执行第 4、5 步。
 
 ### 真实 DeepSeek API 冒烟（手动、会产生费用）
 

@@ -9,6 +9,7 @@
     "test": "node tools/build.mjs && node --test \"tests/*.test.mjs\"",
     "e2e:ext": "node tools/e2e-extension.mjs",
     "e2e:dsh": "node tools/e2e-dsh-client.mjs",
+    "release:dsh": "node tools/release-dsh.mjs",
     "live:deepseek": "node tools/live-deepseek.mjs"
   }
 }
