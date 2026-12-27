@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "TermLens — Term Highlight",
-    "description": "Highlights technical terms in conversation messages with local offline explanations on click. You can also select chat text and click “Explain selection”: when the glossary misses, your own DeepSeek API key explains it in context and results are cached locally. The composer row has toggle, explain, and settings buttons."
+    "description": "自动高亮 DSH 会话中的 AI、编程等技术术语，点击即可原位查看解释、无需跳转；选中文本还能用 DeepSeek 获取上下文详解。"
   }
 }

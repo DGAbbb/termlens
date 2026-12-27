@@ -3,7 +3,7 @@
   "version": "0.3.0",
   "private": true,
   "license": "MIT",
-  "description": "Highlight technical terms in DSH chat messages with richer local glossary explanations, optional DeepSeek BYOK details with date-aware prompts and cached answers, and auto-updating glossary feeds.",
+  "description": "自动高亮 DSH 会话中的 AI、编程等技术术语，点击即可原位查看解释、无需跳转；选中文本还能用 DeepSeek 获取上下文详解。",
   "type": "module",
   "exports": {
     ".": "./index.js",
