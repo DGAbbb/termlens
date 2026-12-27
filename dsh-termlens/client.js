@@ -578,6 +578,8 @@ const ZH = {
   'explain.aiDetail': 'AI 详情',
   'explain.refresh': '重新获取',
   'card.close': '关闭',
+  'card.expand': '展开全文',
+  'card.collapse': '收起',
   'card.example': '例',
   'card.volatile': '该领域变化较快，具体信息请以最新官方文档为准。',
   'glossary.error.unknown': '词表更新失败，请稍后再试。',
@@ -652,6 +654,8 @@ const EN = {
   'explain.aiDetail': 'AI details',
   'explain.refresh': 'Refresh',
   'card.close': 'Close',
+  'card.expand': 'Read full',
+  'card.collapse': 'Collapse',
   'card.example': 'Example',
   'card.volatile': 'This field changes quickly; check the latest official documentation for specifics.',
   'glossary.error.unknown': 'The glossary update failed. Please try again later.',
@@ -791,6 +795,80 @@ function composeLocalBody(result) {
   return parts.join('\n\n');
 }
 
+function shortExplanation(text) {
+  const normalized = String(text || '').replace(/\s+/g, ' ').trim();
+  if (normalized.length <= 120) return normalized;
+  const cut = normalized.slice(0, 120);
+  let end = -1;
+  const punctuation = '。！？；.!?;';
+  for (let i = 0; i < punctuation.length; i += 1) {
+    const index = cut.lastIndexOf(punctuation.charAt(i));
+    if (index > end) end = index;
+  }
+  if (end >= 40) return cut.slice(0, end + 1);
+  return cut.replace(/[\s,，、;；:：]+$/, '') + '…';
+}
+
+/* 只根据锚点与视口尺寸计算浮卡位置；内部滚动与高度封顶由渲染层应用。 */
+function computeFloatingLayout(anchor, viewport) {
+  const margin = 8;
+  const gap = 8;
+  const minSideSpace = 120;
+  const vw = Math.max(0, Number(viewport && viewport.width) || 0);
+  const vh = Math.max(0, Number(viewport && viewport.height) || 0);
+  const maxWidth = Math.max(0, Math.min(344, vw - margin * 2));
+  let left = margin;
+  if (maxWidth > 0) {
+    left = Math.min(Math.max(Number(anchor.left) || 0, margin), Math.max(margin, vw - margin - maxWidth));
+  }
+  const bottomLimit = vh - margin;
+  const spaceBelow = bottomLimit - (Number(anchor.bottom) || 0) - gap;
+  const spaceAbove = (Number(anchor.top) || 0) - margin - gap;
+  if (spaceBelow < minSideSpace && spaceAbove < minSideSpace) {
+    return {
+      placement: 'viewport',
+      left: left,
+      maxWidth: maxWidth,
+      top: margin,
+      bottom: null,
+      maxHeight: Math.max(0, vh - margin * 2)
+    };
+  }
+  if (spaceBelow >= spaceAbove) {
+    return {
+      placement: 'below',
+      left: left,
+      maxWidth: maxWidth,
+      top: (Number(anchor.bottom) || 0) + gap,
+      bottom: null,
+      maxHeight: Math.max(0, Math.min(spaceBelow, vh - margin * 2))
+    };
+  }
+  return {
+    placement: 'above',
+    left: left,
+    maxWidth: maxWidth,
+    top: null,
+    bottom: vh - (Number(anchor.top) || 0) + gap,
+    maxHeight: Math.max(0, Math.min(spaceAbove, vh - margin * 2))
+  };
+}
+
+function anchorRectFor(card) {
+  if (card && card.anchorRange && typeof card.anchorRange.getBoundingClientRect === 'function') {
+    try {
+      const rect = card.anchorRange.getBoundingClientRect();
+      if (rect && (rect.width || rect.height)) {
+        return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+      }
+    } catch (error) {
+      // 节点重渲染后 Range 可能失效，回退到打开卡片时记录的坐标。
+    }
+  }
+  if (!card) return { left: 0, top: 0, right: 0, bottom: 0 };
+  return { left: card.left, top: card.top, right: card.right, bottom: card.bottom };
+}
+
 let enabled = readEnabled();
 let activeCard = null;
 let requestSeq = 0;
@@ -864,6 +942,53 @@ function setGlossaryState(patch) {
   emit(glossaryListeners);
 }
 
+function readViewportSize() {
+  if (typeof window === 'undefined') return { width: 1024, height: 768 };
+  const width = Number(window.innerWidth);
+  const height = Number(window.innerHeight);
+  return {
+    width: width > 0 ? width : 1024,
+    height: height > 0 ? height : 768
+  };
+}
+
+let viewportState = readViewportSize();
+const viewportListeners = new Set();
+let readerOpen = false;
+const readerListeners = new Set();
+
+function subscribeViewport(listener) {
+  viewportListeners.add(listener);
+  return function () { viewportListeners.delete(listener); };
+}
+
+function getViewportSnapshot() {
+  return viewportState;
+}
+
+function updateViewport() {
+  const next = readViewportSize();
+  if (next.width === viewportState.width && next.height === viewportState.height) return;
+  viewportState = next;
+  emit(viewportListeners);
+}
+
+function subscribeReader(listener) {
+  readerListeners.add(listener);
+  return function () { readerListeners.delete(listener); };
+}
+
+function getReaderSnapshot() {
+  return readerOpen;
+}
+
+function setReaderOpen(next) {
+  const value = !!next;
+  if (readerOpen === value) return;
+  readerOpen = value;
+  emit(readerListeners);
+}
+
 function sameRect(a, b) {
   if (!a || !b) return !a && !b;
   return a.left === b.left && a.top === b.top && a.right === b.right && a.bottom === b.bottom;
@@ -887,6 +1012,7 @@ function setActiveCard(next) {
 
 function closeCard() {
   requestSeq += 1;
+  setReaderOpen(false);
   if (activeCard !== null) setActiveCard(null);
 }
 
@@ -1091,7 +1217,8 @@ const controller = (function () {
     return {
       text: text,
       context: context,
-      rect: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom }
+      rect: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom },
+      range: range
     };
   }
 
@@ -1101,7 +1228,7 @@ const controller = (function () {
       return;
     }
     const info = readChatSelection();
-    setSelectionInfo(info ? { text: info.text, context: info.context, rect: info.rect, valid: true } : EMPTY_SELECTION);
+    setSelectionInfo(info ? { text: info.text, context: info.context, rect: info.rect, range: info.range, valid: true } : EMPTY_SELECTION);
   }
 
   function scheduleSelectionUpdate() {
@@ -1118,12 +1245,14 @@ const controller = (function () {
 
   function onSelectionEvent(event) {
     const target = event && event.target;
-    if (target && typeof target.closest === 'function' && target.closest('[data-termlens-card]')) return;
+    if (target && typeof target.closest === 'function'
+      && target.closest('[data-termlens-card],[data-termlens-reader]')) return;
     scheduleSelectionUpdate();
   }
 
   function presentCard(card) {
     requestSeq += 1;
+    setReaderOpen(false);
     setActiveCard(card);
     return requestSeq;
   }
@@ -1146,10 +1275,12 @@ const controller = (function () {
     if (!rect || (rect.width === 0 && rect.height === 0)) return;
     const result = TermLensCore.explain(match.entryId, match.term);
     const inputRect = { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+    const viewport = readViewportSize();
     presentCard({
       kind: 'explain',
       title: result.title || match.term,
       definition: composeLocalBody(result),
+      summary: result.oneLiner || composeLocalBody(result),
       example: result.example || '',
       volatile: !!result.volatile,
       category: result.category || '',
@@ -1158,13 +1289,15 @@ const controller = (function () {
       top: rect.top,
       bottom: rect.bottom,
       right: rect.right,
-      viewportWidth: window.innerWidth,
-      viewportHeight: window.innerHeight,
+      viewportWidth: viewport.width,
+      viewportHeight: viewport.height,
+      anchorRange: match.range,
       inputText: match.term,
       inputContext: contextForRange(match.range, match.term),
       inputRect: inputRect,
       showAiDetailButton: result.source !== 'none',
-      showRefreshButton: false
+      showRefreshButton: false,
+      showReaderButton: !!(result.detail || result.example || result.volatile)
     });
   }
 
@@ -1173,6 +1306,7 @@ const controller = (function () {
     if (!text) return;
     const rect = info.rect;
     const context = info.context || '';
+    const viewport = readViewportSize();
     const base = {
       kind: 'explain',
       title: truncateTitle(text),
@@ -1181,8 +1315,9 @@ const controller = (function () {
       top: rect.top,
       bottom: rect.bottom,
       right: rect.right,
-      viewportWidth: window.innerWidth,
-      viewportHeight: window.innerHeight,
+      viewportWidth: viewport.width,
+      viewportHeight: viewport.height,
+      anchorRange: info.range || null,
       inputText: text,
       inputContext: context,
       inputRect: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom }
@@ -1211,8 +1346,10 @@ const controller = (function () {
       if (cached) {
         presentCard(Object.assign({}, base, {
           definition: cached,
+          summary: shortExplanation(cached),
           sourceKey: 'card.source.cache',
-          showRefreshButton: true
+          showRefreshButton: true,
+          showReaderButton: true
         }));
         return;
       }
@@ -1230,9 +1367,11 @@ const controller = (function () {
         writeCache(LLM.cachePut(readCache(), cacheKey, explanation));
         setActiveCard(Object.assign({}, base, {
           definition: explanation,
+          summary: shortExplanation(explanation),
           sourceKey: 'card.source.llm',
           busy: false,
-          showRefreshButton: true
+          showRefreshButton: true,
+          showReaderButton: true
         }));
         return;
       }
@@ -1253,6 +1392,7 @@ const controller = (function () {
     // 以点击瞬间的选区为准，避免 80ms 防抖尚未刷新时解释上一段旧选区。
     const live = readChatSelection();
     if (!live) return;
+    setReaderOpen(false);
     updateSelection();
     const info = selectionInfo;
     if (!info || !info.valid) return;
@@ -1261,10 +1401,12 @@ const controller = (function () {
     const local = lookupLocal(info.text);
     if (local) {
       const result = TermLensCore.explain(local.id, local.term);
+      const viewport = readViewportSize();
       presentCard({
         kind: 'explain',
         title: result.title || text,
         definition: composeLocalBody(result),
+        summary: result.oneLiner || composeLocalBody(result),
         example: result.example || '',
         volatile: !!result.volatile,
         category: result.category || '',
@@ -1273,16 +1415,18 @@ const controller = (function () {
         top: info.rect.top,
         bottom: info.rect.bottom,
         right: info.rect.right,
-        viewportWidth: window.innerWidth,
-        viewportHeight: window.innerHeight,
+        viewportWidth: viewport.width,
+        viewportHeight: viewport.height,
+        anchorRange: live.range || null,
         inputText: local.term,
         inputContext: info.context,
         inputRect: { left: info.rect.left, top: info.rect.top, right: info.rect.right, bottom: info.rect.bottom },
-        showAiDetailButton: result.source !== 'none'
+        showAiDetailButton: result.source !== 'none',
+        showReaderButton: !!(result.detail || result.example || result.volatile)
       });
       return;
     }
-    requestAi({ text: text, context: info.context, rect: info.rect }, false);
+    requestAi({ text: text, context: info.context, rect: info.rect, range: live.range || null }, false);
   }
 
   function explainWithAi(force) {
@@ -1293,7 +1437,7 @@ const controller = (function () {
       right: activeCard.right,
       bottom: activeCard.bottom
     };
-    requestAi({ text: activeCard.inputText, context: activeCard.inputContext || '', rect: rect }, force === true);
+    requestAi({ text: activeCard.inputText, context: activeCard.inputContext || '', rect: rect, range: activeCard.anchorRange || null }, force === true);
   }
 
   function openSettings() {
@@ -1303,7 +1447,8 @@ const controller = (function () {
   function onClick(event) {
     if (!started || event.button !== 0) return;
     const target = event.target;
-    if (target && typeof target.closest === 'function' && target.closest('[data-termlens-card]')) return;
+    if (target && typeof target.closest === 'function'
+      && target.closest('[data-termlens-card],[data-termlens-reader]')) return;
     const selection = globalThis.getSelection ? globalThis.getSelection() : null;
     if (selection && !selection.isCollapsed) {
       closeCard();
@@ -1324,21 +1469,36 @@ const controller = (function () {
   }
 
   function onKeyDown(event) {
-    if (event.key === 'Escape' && activeCard) {
+    if (event.key !== 'Escape') return;
+    if (readerOpen) {
+      setReaderOpen(false);
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (activeCard) {
       closeCard();
       event.preventDefault();
       event.stopPropagation();
     }
   }
 
-  function onViewportChange() {
+  function onViewportChange(event) {
+    const target = event && event.target;
+    if (target && typeof target.closest === 'function'
+      && target.closest('[data-termlens-card],[data-termlens-reader]')) return;
     if (activeCard) closeCard();
+  }
+
+  function onResize() {
+    updateViewport();
   }
 
   function start() {
     if (started || !supportsHighlight()) return;
     if (typeof document === 'undefined') return;
     started = true;
+    updateViewport();
     observer = new MutationObserver(onMutations);
     observer.observe(document.body || document.documentElement, { childList: true, subtree: true, characterData: true });
     document.addEventListener('click', onClick, true);
@@ -1346,7 +1506,10 @@ const controller = (function () {
     document.addEventListener('selectionchange', onSelectionChange);
     document.addEventListener('mouseup', onSelectionEvent, true);
     window.addEventListener('scroll', onViewportChange, true);
-    window.addEventListener('resize', onViewportChange, true);
+    window.addEventListener('resize', onResize, true);
+    if (globalThis.visualViewport && typeof globalThis.visualViewport.addEventListener === 'function') {
+      globalThis.visualViewport.addEventListener('resize', onResize);
+    }
     rescan();
     updateSelection();
   }
@@ -1371,7 +1534,10 @@ const controller = (function () {
     document.removeEventListener('selectionchange', onSelectionChange);
     document.removeEventListener('mouseup', onSelectionEvent, true);
     window.removeEventListener('scroll', onViewportChange, true);
-    window.removeEventListener('resize', onViewportChange, true);
+    window.removeEventListener('resize', onResize, true);
+    if (globalThis.visualViewport && typeof globalThis.visualViewport.removeEventListener === 'function') {
+      globalThis.visualViewport.removeEventListener('resize', onResize);
+    }
     setSelectionInfo(EMPTY_SELECTION);
     closeCard();
     matches = [];
@@ -1396,6 +1562,11 @@ const controller = (function () {
       if (started) rescan();
     },
     openSettings: openSettings,
+    openReader: function () {
+      if (!activeCard || activeCard.kind !== 'explain') return;
+      setReaderOpen(true);
+    },
+    closeReader: function () { setReaderOpen(false); },
     closeCard: closeCard
   };
 })();
@@ -1555,6 +1726,7 @@ function Toggle(props) {
 function SettingsCard(props) {
   const t = props.t;
   const glossary = React.useSyncExternalStore(subscribeGlossary, getGlossarySnapshot);
+  const viewport = React.useSyncExternalStore(subscribeViewport, getViewportSnapshot);
   const initial = readSettings();
   const settingsState = React.useState(function () {
     return { apiKey: initial.apiKey, model: initial.model, autoUpdateGlossary: initial.autoUpdateGlossary };
@@ -1594,11 +1766,14 @@ function SettingsCard(props) {
     setCacheCount(0);
     setStatus(t('settings.clearCache'));
   };
-  const vw = (typeof window !== 'undefined' && window.innerWidth) || 1024;
-  const vh = (typeof window !== 'undefined' && window.innerHeight) || 768;
-  const width = Math.max(280, Math.min(400, vw - 16));
-  const left = Math.max(8, Math.round((vw - width) / 2));
-  const top = Math.max(24, Math.round(vh * 0.18));
+  const vw = viewport.width;
+  const vh = viewport.height;
+  const margin = 8;
+  const width = Math.max(0, Math.min(400, vw - margin * 2));
+  const left = Math.max(margin, Math.round((vw - width) / 2));
+  const minHeight = Math.min(220, Math.max(0, vh - margin * 2));
+  const top = Math.max(margin, Math.min(Math.round(vh * 0.18), Math.max(margin, vh - margin - minHeight)));
+  const maxHeight = Math.max(0, vh - top - margin);
   const inputStyle = {
     width: '100%',
     boxSizing: 'border-box',
@@ -1640,6 +1815,9 @@ function SettingsCard(props) {
       left: left + 'px',
       top: top + 'px',
       width: width + 'px',
+      maxHeight: maxHeight + 'px',
+      overflowY: 'auto',
+      overscrollBehavior: 'contain',
       boxSizing: 'border-box',
       padding: '14px',
       borderRadius: '10px',
@@ -1764,127 +1942,79 @@ function SettingsCard(props) {
 function TermCard(props) {
   const card = React.useSyncExternalStore(subscribeCard, getCardSnapshot);
   const on = React.useSyncExternalStore(subscribeEnabled, getEnabledSnapshot);
+  const reading = React.useSyncExternalStore(subscribeReader, getReaderSnapshot);
+  const viewport = React.useSyncExternalStore(subscribeViewport, getViewportSnapshot);
   const t = props.t;
   if (card && card.kind === 'settings') return withCardSurface(h(SettingsCard, { t: t }));
   if (!card || !on) return null;
-  const vw = card.viewportWidth;
-  const vh = card.viewportHeight;
-  const maxWidth = Math.max(200, Math.min(344, vw - 16));
-  const maxLeft = Math.max(8, vw - maxWidth - 8);
-  const left = Math.min(Math.max(card.left, 8), maxLeft);
-  const above = (vh - card.bottom < 170) && (card.top > 170);
+
   const title = card.titleKey ? t(card.titleKey) : (card.title || '');
   let body = card.definition || '';
   if (card.definitionKey) body = t(card.definitionKey);
   else if (card.errorCode) body = llmErrorText(t, card.errorCode);
-  const source = t(card.sourceKey || 'card.source.local');
+  const summaryText = card.summary ? card.summary : body;
   const sourceKey = card.sourceKey || 'card.source.local';
   const resolvedSource = t(sourceKey);
-  const finalSource = typeof resolvedSource === 'string' && resolvedSource !== sourceKey ? resolvedSource : source;
-  return withCardSurface(h('div', {
-    'data-termlens-card': '',
-    role: 'dialog',
-    'aria-label': title,
-    'aria-busy': card.busy ? 'true' : 'false',
-    style: {
-      position: 'fixed',
-      left: left + 'px',
-      top: above ? (card.top - 8) + 'px' : (card.bottom + 8) + 'px',
-      transform: above ? 'translateY(-100%)' : 'none',
-      width: 'max-content',
-      maxWidth: maxWidth + 'px',
-      minWidth: '220px',
-      boxSizing: 'border-box',
-      padding: '12px 14px 10px',
-      borderRadius: '10px',
-      border: '1px solid var(--dsw-alias-border-l2)',
-      background: 'var(--dsw-alias-bg-layer-1, #ffffff)',
-      color: 'var(--dsw-alias-label-primary)',
-      boxShadow: '0 12px 32px rgba(0, 0, 0, 0.28)',
-      fontFamily: 'inherit',
-      fontSize: '13px',
-      lineHeight: '1.6',
-      pointerEvents: 'auto',
-      zIndex: 1000
-    },
-    onClick: function (event) { event.stopPropagation(); },
-    onMouseDown: function (event) { event.stopPropagation(); },
-    onPointerDown: function (event) { event.stopPropagation(); }
-  },
-    h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '6px' } },
-      h('span', {
-        style: { fontSize: '15px', fontWeight: 650, lineHeight: '1.35', wordBreak: 'break-word' }
-      }, title),
-      h('button', {
-        type: 'button',
-        'aria-label': t('card.close'),
-        title: t('card.close'),
-        onClick: function (event) {
-          event.preventDefault();
-          controller.closeCard();
-        },
-        style: {
-          flex: 'none',
-          width: '24px',
-          height: '24px',
-          padding: '0',
-          border: '0',
-          borderRadius: '6px',
-          background: 'transparent',
-          color: 'var(--dsw-alias-label-tertiary)',
-          font: '18px/1 system-ui, sans-serif',
-          cursor: 'pointer'
-        }
-      }, '×')
-    ),
-    h('p', {
-      style: {
-        margin: '0',
-        fontSize: '13px',
-        lineHeight: '1.6',
-        color: 'var(--dsw-alias-label-secondary)',
-        whiteSpace: 'pre-wrap',
-        wordBreak: 'break-word'
-      }
-    }, body),
-    card.example
-      ? h('p', {
-        style: {
-          margin: '6px 0 0',
-          paddingLeft: '8px',
-          borderLeft: '2px solid var(--dsw-alias-border-l1)',
-          fontSize: '12px',
-          lineHeight: '1.55',
-          color: 'var(--dsw-alias-label-secondary)',
-          whiteSpace: 'pre-wrap',
-          wordBreak: 'break-word'
-        }
-      }, t('card.example') + '：' + card.example)
-      : null,
-    card.volatile
-      ? h('p', {
-        style: {
-          margin: '6px 0 0',
-          fontSize: '11px',
-          lineHeight: '1.45',
-          color: 'var(--dsw-alias-label-caption)'
-        }
-      }, t('card.volatile'))
-      : null,
-    h('div', {
-      style: {
-        display: 'flex',
-        flexWrap: 'wrap',
-        alignItems: 'center',
-        gap: '6px 10px',
-        marginTop: '9px',
-        paddingTop: '8px',
-        borderTop: '1px solid var(--dsw-alias-border-l1)',
-        fontSize: '11px',
-        lineHeight: '1.4',
-        color: 'var(--dsw-alias-label-caption)'
-      }
-    },
+  const finalSource = typeof resolvedSource === 'string' && resolvedSource !== sourceKey
+    ? resolvedSource
+    : t('card.source.local');
+  const anchor = anchorRectFor(card);
+  const layout = computeFloatingLayout(anchor, viewport);
+  const openReader = !!(card.kind === 'explain' && card.showReaderButton);
+  const readingCard = reading && card.kind === 'explain';
+  const stopPropagation = function (event) { event.stopPropagation(); };
+  const smallButton = Object.assign({}, buttonStyle, { height: '22px', padding: '0 8px', fontSize: '11px' });
+  const closeStyle = {
+    flex: 'none',
+    width: '24px',
+    height: '24px',
+    padding: '0',
+    border: '0',
+    borderRadius: '6px',
+    background: 'transparent',
+    color: 'var(--dsw-alias-label-tertiary)',
+    font: '18px/1 system-ui, sans-serif',
+    cursor: 'pointer'
+  };
+  const paragraphStyle = {
+    margin: '0',
+    fontSize: '13px',
+    lineHeight: '1.6',
+    color: 'var(--dsw-alias-label-secondary)',
+    whiteSpace: 'pre-wrap',
+    wordBreak: 'break-word'
+  };
+  const exampleStyle = {
+    margin: '6px 0 0',
+    paddingLeft: '8px',
+    borderLeft: '2px solid var(--dsw-alias-border-l1)',
+    fontSize: '12px',
+    lineHeight: '1.55',
+    color: 'var(--dsw-alias-label-secondary)',
+    whiteSpace: 'pre-wrap',
+    wordBreak: 'break-word'
+  };
+  const volatileStyle = {
+    margin: '6px 0 0',
+    fontSize: '11px',
+    lineHeight: '1.45',
+    color: 'var(--dsw-alias-label-caption)'
+  };
+  const footerStyle = {
+    display: 'flex',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: '6px 10px',
+    marginTop: '9px',
+    paddingTop: '8px',
+    borderTop: '1px solid var(--dsw-alias-border-l1)',
+    fontSize: '11px',
+    lineHeight: '1.4',
+    color: 'var(--dsw-alias-label-caption)'
+  };
+
+  const footer = function (inReader) {
+    return h('div', { style: footerStyle },
       card.category
         ? h('span', {
           style: {
@@ -1897,6 +2027,17 @@ function TermCard(props) {
         }, card.category)
         : null,
       h('span', { style: { marginLeft: 'auto' } }, finalSource),
+      !inReader && openReader
+        ? h('button', {
+          type: 'button',
+          'data-termlens-card-expand': '',
+          onClick: function (event) {
+            event.preventDefault();
+            controller.openReader();
+          },
+          style: smallButton
+        }, t('card.expand'))
+        : null,
       card.showAiDetailButton
         ? h('button', {
           type: 'button',
@@ -1905,7 +2046,7 @@ function TermCard(props) {
             event.preventDefault();
             controller.explainWithAi(false);
           },
-          style: Object.assign({}, buttonStyle, { height: '22px', padding: '0 8px', fontSize: '11px' })
+          style: smallButton
         }, t('explain.aiDetail'))
         : null,
       card.showRefreshButton
@@ -1928,13 +2069,208 @@ function TermCard(props) {
             event.preventDefault();
             controller.openSettings();
           },
-          style: Object.assign({}, buttonStyle, { height: '22px', padding: '0 8px', fontSize: '11px' })
+          style: smallButton
         }, t('explain.settings'))
         : null
-    )
-  ));
-}
+    );
+  };
 
+  const floatCard = h('div', {
+    'data-termlens-card': '',
+    'data-termlens-floating-card': '',
+    role: 'dialog',
+    'aria-label': title,
+    'aria-hidden': readingCard ? 'true' : undefined,
+    'aria-busy': card.busy ? 'true' : 'false',
+    style: {
+      position: 'fixed',
+      left: layout.left + 'px',
+      top: layout.top === null ? 'auto' : (layout.top + 'px'),
+      bottom: layout.bottom === null ? 'auto' : (layout.bottom + 'px'),
+      width: 'max-content',
+      maxWidth: layout.maxWidth + 'px',
+      minWidth: Math.min(220, layout.maxWidth) + 'px',
+      maxHeight: layout.maxHeight + 'px',
+      overflow: 'hidden',
+      display: 'flex',
+      flexDirection: 'column',
+      boxSizing: 'border-box',
+      padding: '12px 14px 10px',
+      borderRadius: '10px',
+      border: '1px solid var(--dsw-alias-border-l2)',
+      background: 'var(--dsw-alias-bg-layer-1, #ffffff)',
+      color: 'var(--dsw-alias-label-primary)',
+      boxShadow: '0 12px 32px rgba(0, 0, 0, 0.28)',
+      fontFamily: 'inherit',
+      fontSize: '13px',
+      lineHeight: '1.6',
+      pointerEvents: 'auto',
+      zIndex: 1000
+    },
+    onClick: stopPropagation,
+    onMouseDown: stopPropagation,
+    onPointerDown: stopPropagation
+  },
+    h('div', {
+      style: {
+        display: 'flex',
+        alignItems: 'flex-start',
+        justifyContent: 'space-between',
+        gap: '8px',
+        marginBottom: '6px',
+        flex: 'none'
+      }
+    },
+      h('span', {
+        style: {
+          fontSize: '15px',
+          fontWeight: 650,
+          lineHeight: '1.35',
+          wordBreak: 'break-word',
+          display: '-webkit-box',
+          WebkitBoxOrient: 'vertical',
+          WebkitLineClamp: 2,
+          overflow: 'hidden',
+          minWidth: 0
+        }
+      }, title),
+      h('button', {
+        type: 'button',
+        'data-termlens-card-close': '',
+        'aria-label': t('card.close'),
+        title: t('card.close'),
+        onClick: function (event) {
+          event.preventDefault();
+          controller.closeCard();
+        },
+        style: closeStyle
+      }, '×')
+    ),
+    h('div', {
+      'data-termlens-card-scroll': '',
+      style: {
+        flex: '1 1 auto',
+        minHeight: 0,
+        overflowY: 'auto',
+        overscrollBehavior: 'contain',
+        margin: '0 -4px',
+        padding: '0 4px'
+      }
+    },
+      h('p', {
+        style: Object.assign({}, paragraphStyle, {
+          display: '-webkit-box',
+          WebkitBoxOrient: 'vertical',
+          WebkitLineClamp: 2,
+          overflow: 'hidden'
+        })
+      }, summaryText)
+    ),
+    h('div', { style: { flex: 'none' } }, footer(false))
+  );
+
+  const readerCard = readingCard
+    ? h('div', {
+      'data-termlens-reader': '',
+      role: 'presentation',
+      style: {
+        position: 'fixed',
+        inset: 0,
+        zIndex: 1200,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: '12px',
+        boxSizing: 'border-box',
+        background: 'rgba(0, 0, 0, 0.35)',
+        pointerEvents: 'auto'
+      },
+      onClick: function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        controller.closeReader();
+      },
+      onMouseDown: function (event) { event.stopPropagation(); }
+    },
+      h('div', {
+        'data-termlens-reader-panel': '',
+        'data-termlens-card': '',
+        role: 'dialog',
+        'aria-modal': 'true',
+        'aria-label': title,
+        style: {
+          width: Math.max(0, Math.min(640, viewport.width - 24)) + 'px',
+          maxHeight: Math.max(0, viewport.height - 24) + 'px',
+          display: 'flex',
+          flexDirection: 'column',
+          boxSizing: 'border-box',
+          padding: '16px 18px 14px',
+          borderRadius: '12px',
+          border: '1px solid var(--dsw-alias-border-l2)',
+          background: 'var(--dsw-alias-bg-layer-1, #ffffff)',
+          color: 'var(--dsw-alias-label-primary)',
+          boxShadow: '0 18px 48px rgba(0, 0, 0, 0.32)',
+          fontFamily: 'inherit',
+          fontSize: '14px',
+          lineHeight: '1.65',
+          overflow: 'hidden',
+          pointerEvents: 'auto'
+        },
+        onClick: stopPropagation,
+        onMouseDown: stopPropagation,
+        onPointerDown: stopPropagation
+      },
+        h('div', {
+          style: {
+            display: 'flex',
+            alignItems: 'flex-start',
+            justifyContent: 'space-between',
+            gap: '10px',
+            marginBottom: '10px',
+            flex: 'none'
+          }
+        },
+          h('span', {
+            style: { fontSize: '18px', fontWeight: 650, lineHeight: '1.35', wordBreak: 'break-word' }
+          }, title),
+          h('button', {
+            type: 'button',
+            'data-termlens-reader-close': '',
+            'aria-label': t('card.collapse'),
+            title: t('card.collapse'),
+            onClick: function (event) {
+              event.preventDefault();
+              controller.closeReader();
+            },
+            style: closeStyle
+          }, '×')
+        ),
+        h('div', {
+          'data-termlens-reader-scroll': '',
+          style: {
+            flex: '1 1 auto',
+            minHeight: 0,
+            overflowY: 'auto',
+            overscrollBehavior: 'contain',
+            margin: '0 -4px',
+            padding: '0 4px'
+          }
+        },
+          h('p', { style: Object.assign({}, paragraphStyle, { fontSize: '14px' }) }, body),
+          card.example
+            ? h('p', { style: exampleStyle }, t('card.example') + '：' + card.example)
+            : null,
+          card.volatile
+            ? h('p', { style: volatileStyle }, t('card.volatile'))
+            : null
+        ),
+        h('div', { style: { flex: 'none' } }, footer(true))
+      )
+    )
+    : null;
+
+  return withCardSurface(h(React.Fragment, null, floatCard, readerCard));
+}
 return {
   inject: ['slots', 'locale'],
   apply(ctx) {

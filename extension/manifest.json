@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "TermLens 术语高亮",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "阅读网页时自动高亮技术术语；点击高亮词或在选中文本后点“解释选中”，在原位查看本地词表或 DeepSeek 解释。词表可自动更新。",
   "permissions": [
     "storage"

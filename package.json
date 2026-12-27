@@ -1,6 +1,6 @@
 {
   "name": "termlens",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "license": "MIT",
   "description": "TermLens：网页术语高亮、原位解释与可选 DeepSeek 划词解释（共享内核 + 浏览器扩展 + DSH 插件）",

@@ -488,9 +488,17 @@ try {
 
     // 词表命中卡片的深度内容与 AI 详情/重新获取（v0.3）。
     await evaluate(pageConnection, `window.getSelection().removeAllRanges(); document.dispatchEvent(new Event('selectionchange')); true`);
-    const pythonPoint = await waitFor(async () => evaluate(pageConnection, `(() => {
+    await waitFor(async () => evaluate(pageConnection, `(() => {
+      const host = document.querySelector('#termlens-popover-host');
+      const root = host && host.shadowRoot;
+      const button = root && root.querySelector('.selbtn');
+      return !button || button.hidden;
+    })()`), { label: 'selection button hidden before clicking the link term', timeout: 3000 });
+    const pythonPoint = await waitFor(async () => evaluate(pageConnection, `(async () => {
       const sentence = document.querySelector('#sentence');
       if (sentence) sentence.scrollIntoView({ block: 'center' });
+      // 让 scrollIntoView 的 scroll 事件派发完，避免 content.js 的滚动关闭逻辑在新卡片出现后才触达。
+      await new Promise((resolve) => setTimeout(resolve, 180));
       const ranges = CSS.highlights.get('termlens-match');
       const list = ranges ? [...ranges] : [];
       const range = list.find((item) => item.toString() === 'Python'
@@ -502,10 +510,17 @@ try {
       return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
     })()`), { label: 'Python highlight position for AI detail' });
     await clickAt(pageConnection, pythonPoint);
-    const localDetailCard = await waitFor(async () => {
-      const card = await readExtensionCard(pageConnection);
-      return card && card.title === 'Python' && card.body.includes('Python 是 AI 与数据领域最常用的语言之一') ? card : null;
-    }, { label: 'local Python card with deeper detail' });
+    let localDetailCard;
+    try {
+      localDetailCard = await waitFor(async () => {
+        const card = await readExtensionCard(pageConnection);
+        return card && card.title === 'Python' && card.body.includes('Python 是 AI 与数据领域最常用的语言之一') ? card : null;
+      }, { label: 'local Python card with deeper detail' });
+    } catch (error) {
+      const card = await readExtensionCard(pageConnection).catch(() => null);
+      console.error(`debug: local detail wait failed card=${JSON.stringify(card)} selection=${await evaluate(pageConnection, 'String(window.getSelection())').catch(() => '?')}`);
+      throw error;
+    }
     check(localDetailCard.detailHidden === false && localDetailCard.refreshHidden === true,
       'glossary card shows AI detail button and hides refresh', `card: ${JSON.stringify(localDetailCard)}`);
 
@@ -517,10 +532,17 @@ try {
       button.click();
       return true;
     })()`);
-    const detailCard = await waitFor(async () => {
-      const card = await readExtensionCard(pageConnection);
-      return card && card.title === 'Python' && card.source === 'DeepSeek · AI 解释' && card.busy === 'false' ? card : null;
-    }, { label: 'DeepSeek AI detail card for Python', timeout: 10000 });
+    let detailCard;
+    try {
+      detailCard = await waitFor(async () => {
+        const card = await readExtensionCard(pageConnection);
+        return card && card.title === 'Python' && card.source === 'DeepSeek · AI 解释' && card.busy === 'false' ? card : null;
+      }, { label: 'DeepSeek AI detail card for Python', timeout: 10000 });
+    } catch (error) {
+      const card = await readExtensionCard(pageConnection).catch(() => null);
+      console.error(`debug: AI detail wait failed card=${JSON.stringify(card)} deepseekRequests=${deepseekRequests.length} ws=${workerConnection.ws?.readyState}`);
+      throw error;
+    }
     check(deepseekRequests.length === deepseekBeforeDetail + 1, 'AI 详情 sends one DeepSeek request',
       `deepSeek requests: ${deepseekRequests.length}`);
     check(detailCard.refreshHidden === false, 'AI detail card shows the refresh button');

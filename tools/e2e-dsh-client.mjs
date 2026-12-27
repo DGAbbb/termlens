@@ -31,6 +31,7 @@ const updatedFeed = {
     category: '交叉学科',
     definition: '离线验收用的新词条。',
     detail: '用于验证宿主词表更新后，高亮与本地解释能立即生效。',
+    example: '测试用的量子退火示例句子。',
     volatile: true
   }])
 };
@@ -202,6 +203,27 @@ const readCard = (localeKey) => `(() => {
   };
 })()`;
 
+const readReader = (localeKey) => `(() => {
+  const h = window.__TERMLENS_HARNESS;
+  const tree = h.render('shell.overlay/termlens-card', '${localeKey}');
+  if (!tree) return null;
+  const divs = h.findAll(tree, 'div');
+  const overlay = divs.find((node) => node.props['data-termlens-reader'] !== undefined);
+  const panel = divs.find((node) => node.props['data-termlens-reader-panel'] !== undefined);
+  if (!overlay || !panel) return null;
+  const scroll = divs.find((node) => node.props['data-termlens-reader-scroll'] !== undefined);
+  const floating = divs.find((node) => node.props['data-termlens-floating-card'] !== undefined);
+  return {
+    text: h.text(panel),
+    title: panel.props['aria-label'],
+    style: panel.props.style,
+    overlayStyle: overlay.props.style,
+    scrollStyle: scroll ? scroll.props.style : null,
+    floatAriaHidden: floating ? floating.props['aria-hidden'] : undefined,
+    hasClose: !!h.findButton(tree, 'data-termlens-reader-close', '')
+  };
+})()`;
+
 let pageConnection;
 try {
   const debugPort = await waitFor(() => {
@@ -324,8 +346,9 @@ try {
 
   const card = await waitFor(async () => evaluate(pageConnection, readCard('zh')), { label: 'explanation card after clicking Python' });
   check(card.title === 'Python', `card aria-label is "${card.title}"`, `card aria-label is "${card.title}", expected "Python"`);
-  check(card.text.includes('简洁易学的通用编程语言'), 'card body shows local glossary definition');
-  check(card.text.includes('Python 是 AI 与数据领域最常用的语言之一'), 'card body shows deeper glossary detail');
+  check(card.text.includes('简洁易学的通用编程语言'), 'compact card shows the short local glossary definition');
+  check(card.text.includes('展开全文'), 'compact card offers an expand-to-read button');
+  check(!card.text.includes('Python 是 AI 与数据领域最常用的语言之一'), 'compact card keeps deeper detail out of the floating card');
   check(card.text.includes('本地词表 · 离线解释'), 'card shows offline source footer');
   const detailButton = await evaluate(pageConnection, `(() => {
     const h = window.__TERMLENS_HARNESS;
@@ -362,6 +385,35 @@ try {
     'light card surface rule is opaque white with !important', `surface rules: ${JSON.stringify(surfaceRules)}`);
   check(darkSurface && darkSurface.background === 'rgb(31, 36, 48)',
     'dark card surface rule is opaque dark', `surface rules: ${JSON.stringify(surfaceRules)}`);
+
+  const openedReader = await evaluate(pageConnection, `(() => {
+    const h = window.__TERMLENS_HARNESS;
+    const tree = h.render('shell.overlay/termlens-card', 'zh');
+    const button = h.findButton(tree, 'data-termlens-card-expand', '');
+    if (!button) return { error: 'expand button missing' };
+    button.props.onClick({ preventDefault: function () {}, stopPropagation: function () {} });
+    return { ok: true };
+  })()`);
+  if (openedReader.error) fail(openedReader.error);
+  const reader = await waitFor(async () => evaluate(pageConnection, readReader('zh')), { label: 'full reading layer after clicking expand' });
+  check(reader.title === 'Python' && reader.text.includes('Python 是 AI 与数据领域最常用的语言之一'),
+    'full reading layer shows deeper glossary detail');
+  check(reader.style && reader.style.display === 'flex' && reader.style.flexDirection === 'column'
+    && reader.style.overflow === 'hidden' && typeof reader.style.maxHeight === 'string' && reader.style.maxHeight.endsWith('px'),
+    'reading panel is clamped with a max-height column layout', `reader style: ${JSON.stringify(reader.style)}`);
+  check(reader.scrollStyle && reader.scrollStyle.overflowY === 'auto' && reader.scrollStyle.minHeight === 0,
+    'reading body scrolls inside the clamped panel', `scroll style: ${JSON.stringify(reader.scrollStyle)}`);
+  check(reader.overlayStyle && reader.overlayStyle.position === 'fixed' && reader.overlayStyle.zIndex === 1200
+    && reader.overlayStyle.background === 'rgba(0, 0, 0, 0.35)',
+    'reading layer renders as a fixed modal above the floating card');
+  check(reader.hasClose === true && reader.floatAriaHidden === 'true',
+    'reading layer has a collapse control and marks the floating card aria-hidden');
+
+  await evaluate(pageConnection, `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); true`);
+  await waitFor(async () => (await evaluate(pageConnection, readReader('zh'))) === null, { label: 'reading layer hidden after first Escape', timeout: 3000 });
+  const cardAfterReader = await evaluate(pageConnection, readCard('zh'));
+  check(cardAfterReader && cardAfterReader.title === 'Python' && cardAfterReader.text.includes('简洁易学的通用编程语言'),
+    'Escape closes the reading layer first, leaving the compact card visible');
 
   const cardEn = await evaluate(pageConnection, readCard('en'));
   check(cardEn && cardEn.text.includes('Local glossary · offline'), 'English locale dictionary renders card source');
@@ -441,6 +493,39 @@ try {
   }, { label: 'dynamic message highlighted by MutationObserver (including host-updated feed term)', timeout: 5000 });
   check(dynamic.count === beforeDynamic + 2, `dynamic message added 2 highlights (${beforeDynamic} → ${dynamic.count}: ${dynamic.terms.join(', ')})`);
   check(dynamic.terms.includes('量子退火'), 'host-updated glossary term is highlighted without reload');
+
+  // 7b. 打开含 example/volatile 的词条，确认全文阅读层展示完整内容。
+  await evaluate(pageConnection, `(() => {
+    const range = [...CSS.highlights.get('termlens-dsh')].find((item) => item.toString() === '量子退火');
+    if (!range) throw new Error('量子退火 range not found');
+    const rect = range.getBoundingClientRect();
+    const x = rect.left + rect.width / 2;
+    const y = rect.top + rect.height / 2;
+    const target = document.elementFromPoint(x, y) || document.body;
+    target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, detail: 1, clientX: x, clientY: y }));
+    return true;
+  })()`);
+  const dynamicCard = await waitFor(async () => {
+    const value = await evaluate(pageConnection, readCard('zh'));
+    return value && value.title === '量子退火' ? value : null;
+  }, { label: 'host-updated term card' });
+  check(dynamicCard.text.includes('离线验收用的新词条') && !dynamicCard.text.includes('测试用的量子退火示例句子'),
+    'host-updated term uses compact card summary and keeps the example out of the float');
+  await evaluate(pageConnection, `(() => {
+    const h = window.__TERMLENS_HARNESS;
+    const tree = h.render('shell.overlay/termlens-card', 'zh');
+    const button = h.findButton(tree, 'data-termlens-card-expand', '');
+    if (!button) throw new Error('expand button missing on host-updated term card');
+    button.props.onClick({ preventDefault: function () {}, stopPropagation: function () {} });
+    return true;
+  })()`);
+  const dynamicReader = await waitFor(async () => evaluate(pageConnection, readReader('zh')), { label: 'full reader for host-updated term' });
+  check(dynamicReader.text.includes('用于验证宿主词表更新后，高亮与本地解释能立即生效')
+    && dynamicReader.text.includes('测试用的量子退火示例句子')
+    && dynamicReader.text.includes('该领域变化较快'), 'full reading layer includes detail, example, and volatile note');
+  await evaluate(pageConnection, `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); true`);
+  await waitFor(async () => (await evaluate(pageConnection, readCard('zh'))) === null, { label: 'host-updated term card closed', timeout: 3000 });
 
   // 8. P1-A 选中文本解释：本地优先 → DeepSeek 宿主路由 → 缓存 → 设置 → 无 Key。
   await evaluate(pageConnection, `localStorage.setItem('termlens.dsh.settings', JSON.stringify({ apiKey: 'sk-harness', model: 'deepseek-chat' })); true`);
@@ -547,6 +632,7 @@ try {
     const input = h.findAll(tree, 'input').find((node) => node.props['data-termlens-key-input'] !== undefined);
     const select = h.findAll(tree, 'select').find((node) => node.props['data-termlens-model'] !== undefined);
     const auto = h.findAll(tree, 'input').find((node) => node.props['data-termlens-auto-update'] !== undefined);
+    const card = h.findAll(tree, 'div').find((node) => node.props['data-termlens-settings-card'] !== undefined);
     return {
       text: h.text(tree),
       key: input ? input.props.value : null,
@@ -554,11 +640,14 @@ try {
       autoUpdate: auto ? auto.props.checked : null,
       cacheLabel: !!h.findButton(tree, 'data-termlens-clear-cache', ''),
       save: !!h.findButton(tree, 'data-termlens-save', ''),
-      checkGlossary: !!h.findButton(tree, 'data-termlens-check-glossary', '')
+      checkGlossary: !!h.findButton(tree, 'data-termlens-check-glossary', ''),
+      style: card ? card.props.style : null
     };
   })()`);
   check(settingsInfo && settingsInfo.key === 'sk-harness' && settingsInfo.model === 'deepseek-chat', 'settings card shows stored key and model', `settings: ${JSON.stringify(settingsInfo)}`);
   check(settingsInfo && settingsInfo.text.includes('本地缓存') && settingsInfo.cacheLabel && settingsInfo.save, 'settings card shows cache count and action buttons');
+  check(settingsInfo && settingsInfo.style && typeof settingsInfo.style.maxHeight === 'string' && settingsInfo.style.maxHeight.endsWith('px') && settingsInfo.style.overflowY === 'auto',
+    'settings card clamps its height and scrolls internally', `settings card style: ${JSON.stringify(settingsInfo && settingsInfo.style)}`);
   check(settingsInfo && settingsInfo.autoUpdate === true, 'settings card defaults to daily automatic glossary checks');
   check(settingsInfo && settingsInfo.checkGlossary === true, 'settings card offers a manual glossary check button');
   check(settingsInfo && settingsInfo.text.includes('2099.01.01'), 'settings card shows the auto-updated glossary version', `settings text: ${settingsInfo && settingsInfo.text}`);
@@ -718,6 +807,48 @@ try {
   check(hostCalls.length === hostBeforeRefresh + 1, 'refresh bypasses the cache and asks the host for a fresh explanation', `hostCalls=${hostCalls.length}`);
   await evaluate(pageConnection, `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); true`);
   await waitFor(async () => (await evaluate(pageConnection, readCard('zh'))) === null, { label: 'AI detail card closed', timeout: 3000 });
+
+  // 9b. 窗口缩小：浮卡保持打开，按可用空间收紧高度，正文内部滚动。
+  await evaluate(pageConnection, `(() => {
+    const registry = CSS.highlights.get('termlens-dsh');
+    const range = [...registry].find((item) => item.toString() === 'Python'
+      && item.startContainer.parentElement.closest('[data-text-interaction-source]').id === 'reply-1');
+    if (!range) throw new Error('Python range not found before viewport test');
+    const rect = range.getBoundingClientRect();
+    const x = rect.left + rect.width / 2;
+    const y = rect.top + rect.height / 2;
+    const target = document.elementFromPoint(x, y) || document.body;
+    target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, detail: 1, clientX: x, clientY: y }));
+    return true;
+  })()`);
+  await waitFor(async () => (await evaluate(pageConnection, readCard('zh'))) !== null, { label: 'card opened before viewport resize', timeout: 3000 });
+  await pageConnection.send('Emulation.setDeviceMetricsOverride', { width: 820, height: 260, deviceScaleFactor: 1, mobile: false });
+  await evaluate(pageConnection, `window.dispatchEvent(new Event('resize')); true`);
+  const resized = await waitFor(async () => {
+    const value = await evaluate(pageConnection, readCard('zh'));
+    if (!value) return null;
+    const maxHeight = parseFloat(String(value.style && value.style.maxHeight || '0'));
+    return maxHeight > 0 && maxHeight <= 244 ? value : null;
+  }, { label: 'card adapts to short viewport', timeout: 3000 });
+  const resizedFloatScroll = await evaluate(pageConnection, `(() => {
+    const h = window.__TERMLENS_HARNESS;
+    const tree = h.render('shell.overlay/termlens-card', 'zh');
+    const scroll = h.findAll(tree, 'div').find((node) => node.props['data-termlens-card-scroll'] !== undefined);
+    return scroll ? scroll.props.style : null;
+  })()`);
+  check(resized.style && resized.style.position === 'fixed' && resized.style.overflow === 'hidden',
+    'resizing keeps the card open with a clamped height', `card style: ${JSON.stringify(resized.style)}`);
+  check(resizedFloatScroll && resizedFloatScroll.overflowY === 'auto' && resizedFloatScroll.minHeight === 0,
+    'compact card body scrolls when the viewport is short', `scroll style: ${JSON.stringify(resizedFloatScroll)}`);
+  await pageConnection.send('Emulation.clearDeviceMetricsOverride');
+  await evaluate(pageConnection, `window.dispatchEvent(new Event('resize')); true`);
+  await waitFor(async () => {
+    const value = await evaluate(pageConnection, readCard('zh'));
+    return value && parseFloat(String(value.style && value.style.maxHeight || '0')) > 244;
+  }, { label: 'card expands again after restoring viewport', timeout: 3000 });
+  check(true, 'restoring a tall viewport gives the floating card more height');
+  await evaluate(pageConnection, `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); true`);
+  await waitFor(async () => (await evaluate(pageConnection, readCard('zh'))) === null, { label: 'resize test card closed', timeout: 3000 });
 
   // 10. dispose 清理全部高亮。
   await evaluate(pageConnection, `(() => {

@@ -42,10 +42,10 @@ test('build regenerates runtime entry points from shared core, glossary, and LLM
 });
 
 test('extension manifest is MV3 with DeepSeek and glossary-feed host access and selection scripts', () => {
-  assert.equal(JSON.parse(read('package.json')).version, '0.3.0');
+  assert.equal(JSON.parse(read('package.json')).version, '0.3.1');
   const manifest = JSON.parse(read('extension/manifest.json'));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '0.3.0');
+  assert.equal(manifest.version, '0.3.1');
   assert.deepEqual(manifest.permissions, ['storage']);
   assert.deepEqual(manifest.host_permissions, ['https://api.deepseek.com/*', 'https://raw.githubusercontent.com/*']);
   assert.equal(manifest.options_ui.page, 'options.html');
@@ -88,7 +88,7 @@ test('extension manifest is MV3 with DeepSeek and glossary-feed host access and 
 test('DSH plugin package has required metadata, entry points, host route, and UI text', () => {
   const pkg = JSON.parse(read('dsh-termlens/package.json'));
   assert.equal(pkg.name, '@local/dsh-termlens');
-  assert.equal(pkg.version, '0.3.0');
+  assert.equal(pkg.version, '0.3.1');
   assert.equal(pkg.private, true);
   assert.equal(pkg.exports['.'], './index.js');
   assert.equal(pkg.exports['./client'], './client.js');

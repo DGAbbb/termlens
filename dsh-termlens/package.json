@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-termlens",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "license": "MIT",
   "description": "自动高亮 DSH 会话中的 AI、编程等技术术语，点击即可原位查看解释、无需跳转；选中文本还能用 DeepSeek 获取上下文详解。",
